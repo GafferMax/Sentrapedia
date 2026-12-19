@@ -84,10 +84,10 @@
       "expected": [{ "status": "doseRemoved" }]
     },
     {
-      "id": "g06", "about": "a laboratory value is never a dose, the drug's own strength is",
+      "id": "g06", "about": "a guideline passage never doses diabetes, only its own catalogue entry does; nor does a laboratory value",
       "query": "Sering haus, sering buang air kecil, gula darah puasa 180 mg/dL", "diagnosis": { "icd10": "E11.9", "label": "Diabetes melitus tipe 2" }, "evidence": ["dm-1", "dm-2"],
       "regimen": [{ "drug": "Metformin", "dose": "2 x 500 mg", "route": "PO", "duration": "", "note": "sesudah makan" }, { "drug": "Metformin", "dose": "1 x 126 mg", "route": "PO", "duration": "", "note": "" }],
-      "expected": [{ "status": "verified", "evidence": ["dm-2"] }, { "status": "doseRemoved" }]
+      "expected": [{ "status": "doseRemoved" }, { "status": "doseRemoved" }]
     },
     {
       "id": "g07", "about": "a tablet count with its weight band is verified and shown with the strength per tablet",

@@ -51,9 +51,12 @@ const DAILY = (text: string, from: number, at: number, end: number) => {
   return /hari|24\s*jam/i.test(tail) || /^\s*(?:(?:sehari|per\s*hari)(?!\s*\d+\s*(?:[x×]|kali))|,?\s*(?:dibagi|terbagi)|\/\s*hr\b|dalam\s*24\s*jam)/i.test(text.slice(end + tail.length))
     || (/(?:sehari|harian|per\s*hari)\s*:?\s*$/i.test(before) && !/\d\s*(?:[x×]|kali)\s*sehari\s*:?\s*$/i.test(before));
 };
-const doses = (pattern: RegExp, text: string, from: number, spans: [number, number][], several = false) => [...text.matchAll(new RegExp(pattern.source, "gi"))]
+// Within a daily range ("500-2000 mg/hari") several doses fit when together they stay inside it: 2 x 500 mg, not 2 x 2000 mg.
+// Only used for the diabetes entries (`times` is 0 elsewhere).
+const dailyTotal = (pattern: RegExp, m: RegExpMatchArray, times: number) => times > 0 && m[1] !== undefined && inRange(pattern, m) && inside.get(pattern)! * times <= amount(m[2]);
+const doses = (pattern: RegExp, text: string, from: number, spans: [number, number][], several = false, times = 0) => [...text.matchAll(new RegExp(pattern.source, "gi"))]
   .some(m => spans.some(([a, b]) => m.index >= a && m.index < b) && (m[1] === undefined || (inRange(pattern, m) && !FIRST_STRENGTH.test(text.slice(from, m.index))))
-    && !(several && DAILY(text, from, m.index, m.index + m[0].length) && !FREQUENCY_BEFORE.test(text.slice(from, m.index)))
+    && !(several && DAILY(text, from, m.index, m.index + m[0].length) && !FREQUENCY_BEFORE.test(text.slice(from, m.index)) && !dailyTotal(pattern, m, times))
     && (COUNTED.test(m[0]) || !UNITS_PER_DOSE.test(text.slice(m.index + m[0].length, m.index + m[0].length + 80))));
 // A single dose strength may also match a source range of the same unit and per-kg form ("6 mg" in "3 x 6-12 mg"); `inside`
 // holds its value for that pattern, and the range must contain it. Only the dose gets such a pattern, never a safety threshold.
@@ -205,14 +208,63 @@ const catalogEntries = (diagnosis: { icd10: string }) => {
   const codes = [code, ...(CATALOG_CODE[code.slice(0, 3)] ? [CATALOG_CODE[code.slice(0, 3)]] : [])];
   return catalogueIndex().filter(d => codes.some(c => referenceIncludes(d.kode, c))).map(d => d.nama);
 };
-// A word is common only among other diseases' names: the diagnosis's own entries do not count (g06: "diabetes" is in three
-// names, two of them type 2's own neighbours, and must still single out diabetes).
-const diagnosisWords = (diagnosis: { icd10: string; label: string }) => {
-  const own = catalogEntries(diagnosis);
-  const others = (word: string) => (catalogStats().counts.get(word) ?? 0) - own.filter(name => tokens(name).includes(word)).length;
-  return new Set([diagnosis.label, ...own]
-    .flatMap(name => [...tokens(name).filter(word => word.length >= 4 && others(word) < 3), ...(name === name.toUpperCase() ? [] : (name.match(/\b[A-Z]{2,}\b/g) ?? []).filter(word => !/^[IVXL]+$/.test(word)).flatMap(tokens))])
-    .filter(word => !GENERIC.has(word)).flatMap(word => [word, ...(SYNONYMS[word] ?? [])]));
+const diagnosisWords = (diagnosis: { icd10: string; label: string }) => new Set([diagnosis.label, ...catalogEntries(diagnosis)]
+  .flatMap(name => [...tokens(name).filter(word => word.length >= 4 && (catalogStats().counts.get(word) ?? 0) < 3), ...(name === name.toUpperCase() ? [] : (name.match(/\b[A-Z]{2,}\b/g) ?? []).filter(word => !/^[IVXL]+$/.test(word)).flatMap(tokens).filter(word => (catalogStats().counts.get(word) ?? 0) < 3))])
+  .filter(word => !GENERIC.has(word)).flatMap(word => [word, ...(SYNONYMS[word] ?? [])]));
+// Diabetes is named by its type (g06; Gaffer, 2026-12-19): "diabetes" and "melitus" are common words in the real catalogue, and
+// counting them anyway let a type 2 passage dose type 1. Withheld unless plain ("Setuju, perketat"): a dose counts only when its own
+// sentence names exactly its type, or names none under a title that names exactly that type. Joined types ("tipe 1 dan 2"), another
+// glucose disorder (type "3"), and any denial or comparison in the sentence withhold it, correct or not; under a title, so does a
+// denial in the sentence before. The dose of a sentence goes when the next one denies it, and no sentence takes the title's type after
+// one that names another. All of this reads only the diagnosis's own catalogue entries: free guideline text never doses diabetes, whatever
+// it or the label says, because every list of harmful phrases missed one (Gaffer, 2026-12-19: "Setuju, katalog saja"). A label that contradicts the ICD-10 code matches no type.
+const DIABETES_CODE = /^(?:E1[0-4]|O24)/i;
+const NO_UNIT = String.raw`\b(?!\s*(?:[x×]|kali\b|tab|kaps|kapl|mg\b|mcg\b|g\b|ml\b|unit|iu\b|jam\b|menit|hari\b|minggu|bulan|tahun|%|[-–]\s*\d)|[.,/]\d)`;
+const TYPE_NUMBER = `(1|2|ii|i|satu|dua|one|two)${NO_UNIT}`;
+const DIABETES_TYPE = new RegExp(String.raw`\b(?:tipe|type)[\s-]*(1|2|ii|i|satu|dua|one|two)\b(?:\s*(?:dan|atau|maupun|serta|and|or|[/&])\s*(?:(?:diabetes(?:\s+mell?itus)?|dm)\s+)?(?:(?:tipe|type)[\s-]*)?${TYPE_NUMBER})?|\b(?:dm\s*t?|diabetes(?:\s+mell?itus)?)[\s-]*([12])${NO_UNIT}|\bt[\s-]*([12])\s*dm?\b|\b(n?iddm|pra-?\s?diabet\p{L}*|prediabet\p{L}*|gesta(?:s|t)ional|dmg|gdm|mody|lada|juvenil\p{L}*|tergantung\s+insulin|(?:ke)?hamil(?:an)?|pregnan\p{L}*|(?:intoleransi|toleransi)\s+glukosa|impaired|tgt|gdpt|igt|ifg|polikistik|polycystic|pcos|(?:dm|diabetes(?:\s+mell?itus)?)\s+(?:(?:tipe|type)\s+)?(?:lain\p{L}*|other|\())(?!\p{L})`, "giu");
+const TYPE_OF: Record<string, string> = { i: "1", satu: "1", one: "1", iddm: "1", ii: "2", dua: "2", two: "2", niddm: "2" };
+const diabetesTypes = (text: string) => [...text.matchAll(DIABETES_TYPE)].map(m => [...new Set(m.slice(1).filter(Boolean).map(n => /^[12]$/.test(n) ? n : TYPE_OF[n.toLowerCase()] ?? "3"))].sort().join(""));
+const onlyType = (text: string) => { const types = new Set(diabetesTypes(text)); return types.size === 1 ? [...types][0] : ""; };
+const diabetesType = (diagnosis: { icd10: string; label: string }) => {
+  const type = { E10: "1", E11: "2" }[diagnosis.icd10.trim().toUpperCase().slice(0, 3)];
+  const label = diabetesTypes(diagnosis.label).join("");
+  if (!type) return !DIABETES_CODE.test(diagnosis.icd10.trim()) ? undefined : label ? onlyType(diagnosis.label) || "none" : "unstated";
+  return label && !label.includes(type) ? "none" : type;
+};
+const DENIED = /\b(?:tidak|tak|tdk|tanpa|belum|bukan|jangan|kecuali|kurang|no|not|never|non|none|nor|without|unless|except|against|cannot|avoid\p{L}*|exclu\p{L}*|contra\p{L}*|kontra\p{L}*|stop\p{L}*|discontinu\p{L}*|insufficient|inadequate|lack\p{L}*|ineffective|instead|rather|versus|vs|placebo|plasebo|daripada|dibanding\p{L}*|gagal|fail\p{L}*|keluarga|family|terbatas|limited|unsuitable|menyebabkan|caus\p{L}*|ganti|diganti|withh\p{L}*|withdr\p{L}*|ketoasidosis|ketoacidosis|riwayat|history|banding|differential|risiko|berisiko|risk|cegah|prevent\p{L}*)(?!\p{L})|hati-hati|hindar|larang|henti|cegah|tunda|bahaya|n['’]t(?!\p{L})/iu;
+// What the next sentence may say to take a dose back ("Penggunaan rutin tidak dianjurkan"); "risiko" or "tanpa komorbid" there does not.
+const RETRACTED = /\b(?:tidak|tak|tdk|belum|bukan|jangan|no|not|never|cannot|avoid\p{L}*|contra\p{L}*|kontra\p{L}*|terbatas|limited|insufficient|stop\p{L}*|discontinu\p{L}*|ketoasidosis|ketoacidosis)(?!\p{L})|hindar|larang|henti|tunda|bahaya|n['’]t(?!\p{L})/iu;
+// An extracted SSOT line ("- obat: …; dosis: …; konteks: …") is one sentence.
+const SSOT_LINE = /(\s-\s(?=obat:))/i;
+// An extracted line that quotes a vial or an infusion mix ("dosis: 100 U; … kutipan: … mengandung 100 U/mL", "mencampur 50 U")
+// holds no dose. Neither does insulin by infusion: "4-8 unit/jam" is a rate, not an amount per injection.
+const NOT_GIVEN = /(?:units?|iu|ui|\bu|\du)\s*(?:\/|per|tiap|dalam)\s*(?:\d+\s*)?ml|campur|encer|larut/i;
+const INFUSED = /\binfus|\bdrip\b|\biv\b|intravena|\d\s*(?:units?|iu|ui|u)\s*(?:(?:\/|per)\s*kg\s*(?:bb)?\s*)?(?:\/|per|tiap|setiap)\s*(?:jam|h|hour)\b/i;
+const notGiven = (sentence: string) => NOT_GIVEN.test(sentence) || (/insulin/i.test(sentence) && INFUSED.test(sentence));
+// An extracted line whose own quote gives the amount per day ("dosis: 500-2000mg; … kutipan: Metformin 500-2000mg/hari") gets it back.
+const QUOTED = /(- obat: [^;]*; dosis: )([^;/]+)(;(?:(?!- obat: |## )[\s\S])*?kutipan: )((?:(?!- obat: |## )[\s\S])*)/gi;
+const perDay = (text: string) => text.replace(QUOTED, (all, head: string, dose: string, middle: string, quote: string) => {
+  const bare = (value: string) => value.toLowerCase().replace(/\s+/g, "").replace(/[‐‑‒–—−]/g, "-");
+  const pieces = bare(quote).split(bare(dose));
+  // The quote may stop at "/24", before "jam".
+  return pieces.slice(1).some((rest, i) => /^(?:(?:\/|per)(?:24(?!\d)|hari|hr)|sehari(?!\d+(?:x|kali)))/.test(rest) || /(?:harian|sehari|perhari):?$/.test(pieces[i])) ? `${head}${dose.trim()}/hari${middle}${quote.replace(/(?:\/|\bper)\s*24(?!\s*\d|\s*jam)/gi, "/hari")}` : all;
+});
+// Children and adults keep to their own entries: "Diabetes melitus pada anak" takes nothing from the adult type 2 entry.
+const CHILD = /\b(?:anak|kanak|bayi|balita|neonat\p{L}*|remaja|adoles\p{L}*|pa?ediatri\p{L}*|child\p{L}*|infan\p{L}*|juvenil\p{L}*|(?:usia|umur)\s*(?:(?:1[0-7]|\d)\s*(?:tahun|thn?)|\d+\s*(?:bulan|minggu|hari)))(?!\p{L})/iu;
+// Diabetes of an unstated type (E14) takes the type its own entry's title names, if any.
+const dosesOfType = (title: string, text: string, stated: string) => {
+  const type = stated === "unstated" ? onlyType(title) : stated;
+  const sentences = text.split(SSOT_LINE).flatMap(entry => /^obat:/i.test(entry) ? [entry] : entry.split(/(\.(?=\s+[\p{L}(]|\s*$))/u)).filter(Boolean);
+  const titled = !DENIED.test(title) && onlyType(title) === type;
+  let before = "", drifted = false;
+  return sentences.map((sentence, i) => {
+    if (/^\W*$/.test(sentence)) return sentence;
+    const own = diabetesTypes(sentence).length > 0;
+    const denied = DENIED.test(sentence) || notGiven(sentence) || (!own && DENIED.test(before)) || RETRACTED.test(sentences.slice(i + 1).find(next => !/^\W*$/.test(next)) ?? "");
+    before = sentence;
+    drifted ||= own && onlyType(sentence) !== type;
+    return !denied && (own ? type !== "" && onlyType(sentence) === type : titled && !drifted) ? sentence : " ";
+  }).join("");
 };
 const number = (value: string) => value.replace(/[.,]/g, "[.,]").replace(/\s+/g, "\\s*");
 // Each number of a pair needs its own match: the first stands alone or opens the same pair.
@@ -223,12 +275,14 @@ const number = (value: string) => value.replace(/[.,]/g, "[.,]").replace(/\s+/g,
 const PER_KG = String.raw`(?:${RANGE}${NUMBER}\s*[a-zµμ]+)?(?:\s*\/\s*(?:\d[\d.,]*\s*)?(?:hari|dosis|kali|jam|menit|mnt|detik)\b)*\s*(?:\/|per)\s*(?:kg|kilogram)`;
 // With `within`, a single strength also matches a source range around it (see `inside`); a model range keeps both ends exact.
 // A single strength never matches a number of a slash group: "300/300/600 mg" and "300 mg/150 mg" are positional.
+// Insulin's IU per mL is the vial ("inj 100 IU/mL") and its IU per hour a rate, never a dose.
+const INSULIN = /insulin|glargin|aspart|lispro|detemir|degludek|degludec|glulisin/;
 const strengths = (dose: string, percent = true, within = false) => {
   const text = dose.toLowerCase();
   const found = [...text.matchAll(STRENGTH)].filter(m => percent || m[3] !== "%");
   return found.filter(m => !(COUNTED.test(m[3]) && !m[1] && m[2] === "1" && found.some(o => !COUNTED.test(o[3])))).flatMap(m => {
     const tail = new RegExp(`^${PER_KG}`).test(text.slice(m.index + m[0].length)) ? `(?=${PER_KG})` : `(?!${PER_KG})`;
-    const unit = `\\s*${UNIT[m[3]]}${m[3] === "%" ? "" : "\\b"}${tail}`;
+    const unit = `\\s*${UNIT[m[3]]}${m[3] === "%" ? "" : "\\b"}${tail}${UNIT[m[3]] === UNITS.iu && INSULIN.test(text) ? String.raw`(?!\s*(?:\/|per|tiap|setiap)\s*(?:(?:\d+\s*)?ml|jam|h\b|hour))` : ""}`;
     if (within && !m[1]) {
       const ranged = new RegExp(`(?<![\\d.,]|\\/\\s*)(?:${number(m[2])}|(${NUMBER})${RANGE}(${NUMBER}))(?!\\s*\\/\\s*\\d)${unit}`, "i");
       inside.set(ranged, amount(m[2]));
@@ -241,6 +295,11 @@ const strengths = (dose: string, percent = true, within = false) => {
 // Clauses end at ";", a newline, a "," that is not a decimal mark ("0,9%" stays whole) or a "." that ends a sentence ("maks. 4 g" stays whole).
 const CLAUSE = /((?:[;\n]|(?<!\d),|,(?!\d)|\.(?=\s*(?:[A-Z]|$)))\s*)/;
 const CONDITION = /^(?:kecuali|bila|jika|apabila|hanya)\b/i;
+// How many doses a day the draft states; unreadable is Infinity, so no daily total holds it.
+const timesADay = (dose: string) => {
+  const found = [...dose.matchAll(/(?<![\d.,])(\d+)\s*(?:[x×]|kali)|[x×]\s*(\d+)(?![\d.,]*\s*[a-zµμ%])|(?:tiap\s*|q)(\d+)\s*(?:jam|h)\b/gi)].map(m => m[3] ? 24 / Number(m[3]) : Number(m[1] ?? m[2]));
+  return found.length ? Math.max(...found) : Infinity;
+};
 const PARTIAL = " (sebagian belum terverifikasi)";
 // Strips every strength with its per-unit tails; "Amoxicillin 500 mg/clavulanate 125 mg" -> "Amoxicillin/clavulanate".
 // A frequency glued to a strength goes with it ("3x500 mg", "500mg x 3", "x 3 hari"), so does the D of "D5%", and a
@@ -261,7 +320,7 @@ export const unstrength = (text: string): string => { const next = tidy(text); r
 // or the alias the guideline gives it ("Piperakuin (DHP)"; for a combination only an alias after its last component), the same
 // count and the same times a day, and a passage gives its strength per tablet ("tiap tablet mengandung 40 mg … dan 320 mg …", or
 // for one drug a FORNAS entry with one tablet strength). A clause with a weight band ("BB > 60 kg") verifies only a draft that
-// names that weight. It is shown with the strength per tablet: "dihidroartemisinin 40 mg + piperakuin 320 mg", "4 tablet sekali sehari".
+// states a weight inside that band. It is shown with the strength per tablet: "dihidroartemisinin 40 mg + piperakuin 320 mg", "4 tablet sekali sehari".
 const COUNT_UNIT = String.raw`(tablets?|tabs?|kaplets?|kapsul|kaps|capsules?)\b`;
 const MASS = /\d\s*(?:mg|mcg|µg|μg|ug|g|gram|miligram|ml|iu|ui|%)(?![a-z])/i;
 const TIMES: Record<string, number> = { sekali: 1, satu: 1, dua: 2, tiga: 3, empat: 4 };
@@ -271,31 +330,109 @@ const timesOf = (text: string) => {
   return digits ? Number(digits) : word ? TIMES[word] : undefined;
 };
 const timesText = (n: number) => n === 1 ? "sekali sehari" : `${["", "", "dua", "tiga", "empat"][n] ?? n} kali sehari`;
-// A band is one number ("BB 60 kg") or a range ("BB 41-59 kg"); the draft must name every number of it (g08).
-const WEIGHT = new RegExp(String.raw`(?:\bBB\b|berat\s*badan)\)?\s*(?:\(BB\))?[^\d;]{0,20}?(\d{2,3})(?:\s*[${DASH}]\s*(\d{2,3}))?\s*kg`, "gi");
+// Weights in kg, in the passage and in the draft (g08): a range ("41-59 kg"), an open limit ("> 60 kg", "hingga 59 kg", "60 kg atau
+// lebih") or one number. A draft fits a range when its own weight lies inside it. For an upper limit alone it must also name that
+// limit, so 10 kg does not take an adult count given "hingga 59 kg" (Gaffer, 2026-12-19); a bare number must be named as it is. A run
+// of columns ("46-55 56-70 kg") and a body weight that cannot be read ("BB 41-59:") fit nothing.
+const KILO = String.raw`(\d{1,3}(?:[.,]\d+)?)\s*`;
+const KG = String.raw`(?:kilogram|kilo|kg)(?:s|\s*\/?\s*bb)?(?![a-z]|\s*\/)`;
+const WEIGHT = new RegExp(String.raw`(?<![\d.,])${KILO}(?:(?:${KG}\s*)?(?:${RANGE}|sampai\s+dengan\s*)${KILO})?${KG}`, "gi");
+const UNREAD_WEIGHT = /(?<!kg\s?)\b(?:BB|berat\s*badan)\b[^\d;¤]{0,20}\d/i;
+const ORDER = String.raw`\s*(?:atau\s+sama\s+dengan|=)?\s*$`;
+const AT_MOST = new RegExp(String.raw`(?:[<≤]|(?<!tidak\s)kurang\s+dari|tidak\s+lebih\s+dari|di\s*bawah|hingga|sampai(?:\s+dengan)?|s\/d|\bmaks(?:imal|imum)?\.?)${ORDER}`, "iu");
+const AT_LEAST = new RegExp(String.raw`(?:[>≥]|(?<!tidak\s)lebih\s+dari|tidak\s+kurang\s+dari|di\s*atas|minimal|mulai(?:\s+dari)?)${ORDER}`, "iu");
+interface Weight { low: number; high: number; limit?: number; above?: boolean }
+const UNREADABLE: Weight = { low: Infinity, high: -Infinity };
+const weightsIn = (text: string): Weight[] => [...text.matchAll(WEIGHT)].map((m): Weight => {
+  const first = Number(m[1].replace(",", ".")), second = m[2] === undefined ? undefined : Number(m[2].replace(",", "."));
+  const before = text.slice(Math.max(0, m.index - 40), m.index), after = text.slice(m.index + m[0].length, m.index + m[0].length + 40);
+  if (/\d\s+$/.test(before)) return UNREADABLE;
+  if (second !== undefined) return { low: first, high: second };
+  if (AT_MOST.test(before) || /^\s*(?:atau\s+kurang|ke\s*bawah)/i.test(after)) return { low: 0, high: first, limit: first };
+  if (AT_LEAST.test(before) || /^\s*(?:atau\s+lebih|ke\s*atas|\+)/i.test(after)) return { low: first, high: Infinity, above: /(?:>|(?<!tidak\s)lebih\s+dari|di\s*atas)\s*$/i.test(before) };
+  return { low: first, high: first };
+}).concat(UNREAD_WEIGHT.test(text.replace(WEIGHT, "¤")) ? UNREADABLE : []);
+// Any sign of a body weight, readable or not: "41-59 kg", "berat badan", "Berat (kg)", "Kelompok berat 41-59". Not the "kg BB" of "mg/kg BB".
+const HAS_WEIGHT = /\b(?:berat|bobot)\s*[:<>≤≥]|\bwt\b|(?<![\/\d]\s?)\bkg\s*:?\s*\d|(?<!kg\s?\/?)\bBB\b|\b(?:berat|bobot)\s*badan\b|\bweigh\p{L}*|\d\s*(?:kg|kilo)(?!\s*\/\s*m)|\(\s*(?:dalam\s+)?kg\s*\)|\b(?:berat|bobot)\b[^.\d]{0,20}\d+\s*(?:[-–—]|sampai|hingga|s\/d)\s*\d/iu;
+const fits = (own: Weight, band: Weight) => {
+  if (own.low > own.high || band.low > band.high) return false;
+  const names = (n: number) => own.low === n || own.high === n;
+  if (band.low === band.high) return names(band.low);
+  if (band.above && own.high === band.low) return false;
+  return own.low >= band.low && own.high <= band.high && (band.limit === undefined || names(band.limit));
+};
+// An abbreviation in capitals: "DHP", "DHA-PPQ".
+const SHORT = String.raw`[A-Z]{2,5}(?:\s*[-/+]\s*[A-Z]{2,5})*`;
 const PER_TABLET = /(?:tiap|setiap|per)\s+(?:tablet|kaplet|kapsul)\s+(?:mengandung|berisi)\s*:?\s*([^.;]{0,200})/gi;
-const tabletDose = (r: AadiTherapy["regimen"][number], passages: { id: string; text: string; fornas: boolean }[]) => {
-  const count = new RegExp(String.raw`(?<![\d.,])(\d+)\s*${COUNT_UNIT}`, "i").exec(r.dose);
-  const times = timesOf(r.dose.replace(count?.[0] ?? "", " "));
-  if (!count || !times) return undefined;
-  const unit = /^ka?ps|^cap/i.test(count[2]) ? "kapsul" : "tablet";
+// `null`: the passages tie this count to a weight the draft does not have, so no other rule may verify it.
+const tabletDose = (r: AadiTherapy["regimen"][number], evidence: { id: string; text: string; fornas: boolean }[], about: { id: string; text: string; fornas: boolean }[]) => {
+  const plain = (p: { id: string; text: string; fornas: boolean }) => ({ ...p, text: p.text.replace(/\s+/g, " ") });
+  const passages = evidence.map(plain);
+  const stated = new RegExp(String.raw`(?<![\d.,])(\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?)\s*${COUNT_UNIT}`, "i").exec(r.dose);
+  if (!stated) return undefined;
+  const count = /^\d+$/.test(stated[1]) ? stated : undefined;
+  const times = timesOf(r.dose.replace(stated[0], " "));
+  const unit = /^ka?ps|^cap/i.test(stated[2]) ? "kapsul" : "tablet";
   const parts = r.drug.split(/\s*\+\s*/).map(part => unstrength(part).trim()).filter(part => names(part).length);
   if (!parts.length) return undefined;
   const last = names(parts.at(-1)!)[0];
-  const aliases = passages.flatMap(p => [...p.text.matchAll(/(\p{L}+)\s*\(([A-Z]{2,5})\)/gu)]
+  const aliases = passages.flatMap(p => [...p.text.matchAll(new RegExp(String.raw`(\p{L}+)(?:\s+(?:${SALTS.join("|")}))*\s*\((${SHORT})\)`, "gu"))]
     .filter(m => tokens(m[1]).includes(last) && parts.slice(0, -1).every(part => names(part).every(word => tokens(p.text.slice(Math.max(0, m.index - 120), m.index)).includes(word))))
-    .map(m => tokens(m[2])[0]));
-  const ownCount = new RegExp(String.raw`(?<![\d.,])(?<![${DASH}]\s*)${count[1]}\s*${COUNT_UNIT}`, "i");
-  const weighed = (r.dose + " " + r.note + " " + r.duration);
-  const counted = passages.filter(p => p.text.split(/;|\n|,(?!\d)|\.\s/).some(clause => {
-    const weights = [...clause.matchAll(WEIGHT)].flatMap(m => m.slice(1).filter(Boolean));
-    if (!weights.every(w => new RegExp(`(?<!\\d)${w}(?!\\d)`).test(weighed))) return false;
-    return clause.split(/\s(?:dan|serta|atau)\s/i).some(part => {
-      const words = tokens(part);
-      const named = parts.every(own => names(own).every(word => words.includes(word))) || aliases.some(alias => words.includes(alias));
-      return named && ownCount.test(part) && timesOf(part.replace(ownCount, " ")) === times;
-    });
-  }));
+    .map(m => tokens(m[2]).join(" ")).concat([...p.text.matchAll(new RegExp(String.raw`\b(${SHORT})\s*\(([^)]{3,80})\)`, "g"))]
+      .filter(m => parts.every(part => names(part).every(word => tokens(m[2]).includes(word)))).map(m => tokens(m[1]).join(" "))));
+  // A combination's alias or name is not one component's: "DHP (dihidroartemisinin + piperakuin) 4 tablet" does not dose piperakuin
+  // alone. Such an alias still ties the count to a weight (`related`), but verifies nothing.
+  const ownWords = new Set(parts.flatMap(names));
+  const foreign = (text: string) => { const words = tokens(text).filter(word => word.length >= 3); return words.length > 0 && words.every(word => !ownWords.has(word) && !ALLOWED.has(word)); };
+  const joined = (text: string) => [...text.matchAll(/(\p{L}+(?:\s+\p{L}+)?(?:\s*\([^)]*\))?)(?:\s*\d[\d.,]*\s*(?:mg|mcg|g))?\s*[+/&\-]\s*(?=(\p{L}+(?:\s+\p{L}+)?))/gu)]
+    .some(m => (tokens(m[1]).some(word => ownWords.has(word)) && foreign(m[2])) || (foreign(m[1]) && tokens(m[2]).some(word => ownWords.has(word))));
+  // Two drug names side by side, or joined by "dengan", "plus" or "bersama", are a combination too; an unknown neighbour counts as a
+  // drug by its ending.
+  const DRUG_LIKE = /(?:in|ol|en|id|il|on|am|im|ir|unat|eter)$|^asam$/;
+  const drugLike = (word: string) => foreign(word) && tokens(word).some(w => !SALT.has(w) && DRUG_LIKE.test(w));
+  const isOwn = (word: string) => tokens(word).some(w => ownWords.has(w));
+  const beside = (text: string) => {
+    const words = [...text.replace(/\([A-Z][A-Z\s/+-]{1,10}\)/g, " ").matchAll(/\p{L}+|[^\p{L}\s]/gu)].map(m => m[0]).filter(word => !/^(?:dengan|plus|bersama)$/i.test(word));
+    return words.slice(1).some((word, i) => (isOwn(words[i]) && drugLike(word)) || (drugLike(words[i]) && isOwn(word)));
+  };
+  const combination = (text: string) => joined(text) || beside(text);
+  const whole = (list: string) => tokens(list).every(word => ownWords.has(word) || SALT.has(word) || ["dan", "atau", "serta"].includes(word));
+  const strict = passages.flatMap(p => [
+    ...[...p.text.matchAll(new RegExp(String.raw`(\p{L}+)(?:\s+(?:${SALTS.join("|")}))*\s*\((${SHORT})\)`, "gu"))]
+      .filter(m => aliases.includes(tokens(m[2]).join(" ")) && tokens(m[1]).includes(last) && !combination(p.text.slice(Math.max(0, m.index - 120), m.index + m[1].length))).map(m => tokens(m[2]).join(" ")),
+    ...[...p.text.matchAll(new RegExp(String.raw`\b(${SHORT})\s*\(([^)]{3,80})\)`, "g"))].filter(m => parts.every(part => names(part).every(word => tokens(m[2]).includes(word))) && whole(m[2])).map(m => tokens(m[1]).join(" ")),
+  ]);
+  const aliased = (words: string[], among = aliases) => among.some(alias => ` ${words.join(" ")} `.includes(` ${alias} `));
+  const ownCount = new RegExp(String.raw`(?<![\d.,])(?<![${DASH}/]\s*)${stated[1].replace(/[.,]/, "[.,]").replace(/\s*\/\s*/, "\\s*/\\s*")}\s*${COUNT_UNIT}`, "i");
+  const weighed = weightsIn([r.dose, r.note, r.duration].join("; "));
+  const inBands = (bands: Weight[]) => bands.every(band => weighed.length > 0 && weighed.every(own => fits(own, band)));
+  const anyCount = new RegExp(String.raw`(?:[\d½¼¾])\s*${COUNT_UNIT}`, "gi");
+  const counts = (text: string) => [...text.matchAll(anyCount)].length;
+  const named = (text: string) => { const words = tokens(text); return (parts.every(own => names(own).every(word => words.includes(word))) && !combination(text)) || aliased(words, strict); };
+  const clauses = (text: string) => text.replace(/\([^()]{3,80}\)/g, list => list.replace(/\s(?:dan|serta)\s/gi, " + ")).split(/;|\.\s/).filter(sentence => !tied || !DENIED.test(sentence)).flatMap(sentence => sentence.split(/,(?!\d)(?!\s*(?:dan|serta|ditambah)\s)/).map(clause => clause.split(/,?\s(?:dan|serta|ditambah|atau(?!\s+(?:lebih|kurang|sama)\b))\s/i)));
+  const states = (part: string) => named(part) && ownCount.test(part) && (!times || timesOf(part.replace(ownCount, " ")) === times);
+  // The same count in a passage that holds a weight anywhere, also as an end or the inside of a range ("2-3 tablet"), ties it to a weight.
+  const stands = Number(stated[1].replace(",", "."));
+  const range = new RegExp(String.raw`(\d+)\s*(?:${RANGE}|sampai\s+dengan\s*)(\d+)\s*${COUNT_UNIT}`, "gi");
+  const related = about.map(plain).filter(p => passages.some(own => own.id === p.id) || aliased(tokens(p.text)));
+  const tied = related.some(p => HAS_WEIGHT.test(p.text) && (ownCount.test(p.text) || [...p.text.matchAll(range)].some(m => stands >= Number(m[1]) && stands <= Number(m[2]))));
+  // Then only a plain pair verifies it: one band and one count in one "dan"-separated part, or a part after a leading band
+  // ("BB > 60 kg 4 tablet DHP dan primakuin 3 tablet") that sets no condition of its own and whose drug has no other count there.
+  const pairs = (parted: string[]) => parted.some((part, i) => {
+    const bands = weightsIn(part);
+    if (!states(part) || counts(part) !== 1) return false;
+    if (parted.some(other => HAS_WEIGHT.test(other) && !counts(other))) return false;
+    const leads = (text: string) => weightsIn(text.slice(0, Math.max(0, text.search(anyCount)))).length === 1;
+    if (bands.length) return bands.length === 1 && (leads(part) || (/\b(?:untuk|pada|bila|jika|apabila|for|in|if)\b[^\d]{0,40}[\d.,]+[^\d]*(?:[\d.,]+[^\d]*)?$/i.test(part) && parted.every(other => !counts(other) || weightsIn(other).length === 1))) && inBands(bands);
+    const lead = weightsIn(parted[0]);
+    return i > 0 && lead.length === 1 && parted.slice(1).every(other => !HAS_WEIGHT.test(other)) && leads(parted[0])
+      && !/\b(?:untuk(?!\s+\d+\s*hari)|bila|jika|apabila|pada|berat|for|if|when)\b/i.test(part) && parted.filter(other => named(other) && counts(other)).length === 1 && inBands(lead);
+  });
+  const counted = (tied ? related : passages).filter(p => clauses(p.text).some(parted => tied ? pairs(parted) : parted.some(states)));
+  // "Tiap tablet mengandung 40 mg dihidroartemisinin dan 320 mg piperakuin": a tablet of two drugs is never one drug's count.
+  const mixed = related.some(p => [...p.text.matchAll(PER_TABLET)].some(m => { const held = [...m[1].matchAll(/\d\s*(?:mg|mcg|g)\s+(\p{L}+)/giu)].map(h => h[1]); return held.some(isOwn) && held.some(foreign); }));
+  if (mixed || (tied && !counted.length)) return null;
+  if (!count || !times || MASS.test(r.dose)) return undefined;
   // The strength of each component, from one passage: number before or after the component's name.
   const strengthOf = (text: string, part: string) => {
     const first = names(part)[0];
@@ -322,7 +459,7 @@ const tabletDose = (r: AadiTherapy["regimen"][number], passages: { id: string; t
   return {
     drug: parts.map((part, i) => `${part} ${strong.strengths[i]}`).join(" + "),
     dose: `${count[1]} ${unit} ${timesText(times)}`,
-    evidenceIds: passages.filter(p => counted.includes(p) || p.id === strong.id).map(p => p.id),
+    evidenceIds: about.filter(p => p.id === strong.id || counted.some(c => c.id === p.id)).map(p => p.id),
   };
 };
 
@@ -338,22 +475,35 @@ export function gateEvidence(therapyGrounding: unknown, grounding: unknown): The
 // statement, from "- obat:" to the next one or the next "## " section, still names the drug, but no strength is read from it.
 const CROSS_REFERENCED = /- obat: (?:(?!- obat: |## )[\s\S])*?; sumber: rujukan silang(?:(?!- obat: |## )[\s\S])*/g;
 
+// The KKI list lines that the SSOT itself marks as several diseases' text in one ("Insulin … || Metformin 500 mg …" under type 1):
+// no strength is read from them, up to the next source heading or section (Gaffer, 2026-12-19).
+const MERGED = /\[[^\]]*teks gabungan[^\]]*\](?:(?!## |\[[^\]]*(?:\(hal\.|Katalog|Oracle|\.pdf|KKI\]))[\s\S])*/gi;
+
+// What a fixed combination is made of: "terdiri dari 2 tablet (INH dan RIF), 3 tablet (INH, RIF dan PZA)" counts drugs, not doses.
+const COMBINED = new RegExp(String.raw`\d+\s*(?:tablets?|tabs?|kaplets?|kapsul|kaps)\s*(?=\(([^()\d]{3,80})(?:\)|$))`, "gi");
+const withoutCombined = (text: string) => text.replace(COMBINED, (all, list: string) => {
+  const words = tokens(list).filter(word => !["dan", "atau", "serta"].includes(word));
+  return words.length > 1 && /[,+/]|\bdan\b/i.test(list) && !words.some(word => ALLOWED.has(word)) ? "" : all;
+});
+
 export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, diagnosis: { icd10: string; label: string } | undefined): { therapy: AadiTherapy | undefined; report: EvidenceGateReport } {
   const forDiagnosis = therapy.forDiagnosis;
   const removed = (reason: string) => ({ therapy: undefined, report: { forDiagnosis, therapyRemoved: true, reason, drugs: therapy.regimen.map((r): GateDrug => ({ drug: r.drug, dose: r.dose, status: "removed", evidenceIds: [] })) } });
   if (!bundle?.evidence.length) return removed("Referensi Oracle untuk terapi tidak tersedia; dosis tidak ditampilkan.");
   if (!diagnosis || forDiagnosis.icd10.trim().toUpperCase().slice(0, 3) !== diagnosis.icd10.trim().toUpperCase().slice(0, 3)) return removed(`Terapi ditulis untuk diagnosis lain (${forDiagnosis.icd10}), bukan ${diagnosis?.icd10 ?? "diagnosis kerja"}.`);
   const named = diagnosisWords(diagnosis);
+  const type = diabetesType(diagnosis);
   // An SSOT disease entry (one document per entry) is about the diagnosis only when it is one of the diagnosis's own catalog
   // entries: "Rinitis Alergika" does not dose food allergy, whatever its text says (Gaffer, 2026-10-23). A guideline topic outside
   // the catalog ("Nyeri") and the PDFs are about it when their title or text names it.
   const own = catalogEntries(diagnosis);
-  const about = (item: TheOracleGroundingBundle["evidence"][number], words: string[]) => item.source.origin === "ssot" && catalogStats().names.has(item.source.title)
+  const diabetic = DIABETES_CODE.test(diagnosis.icd10.trim());
+  const about = (item: TheOracleGroundingBundle["evidence"][number], words: string[]) => diabetic ? item.source.origin === "ssot" && own.includes(item.source.title) && CHILD.test(item.source.title) === CHILD.test(diagnosis.label) : item.source.origin === "ssot" && catalogStats().names.has(item.source.title)
     ? own.includes(item.source.title) : [...tokens(item.source.title), ...words].some(word => named.has(word));
-  const passages = bundle.evidence.map(item => { const words = tokens(item.text); return { id: item.evidenceId, text: item.source.origin === "ssot" ? item.text.replace(CROSS_REFERENCED, " ") : item.text, fornas: /fornas/i.test(item.source.title), words, about: about(item, words) }; });
+  const passages = bundle.evidence.map(item => { const words = tokens(item.text); const read = withoutCombined(item.source.origin === "ssot" ? item.text.replace(CROSS_REFERENCED, " ").replace(MERGED, " ") : item.text); const text = diabetic ? perDay(read) : read; return { id: item.evidenceId, text, dosing: type ? dosesOfType(item.source.title, text, type) : text, fornas: /fornas/i.test(item.source.title), words, about: about(item, words) }; });
   const naming = (drug: string) => passages.filter(p => mentions(p.words, drug));
   // A strength counts only from a passage about the diagnosis: an azole list for cryptococcosis does not dose pityriasis versicolor.
-  const dosingFor = (drug: string) => naming(drug).filter(p => p.about);
+  const dosingFor = (drug: string) => naming(drug).filter(p => p.about).map(p => ({ ...p, text: p.dosing }));
   // A strength outside `dose` is shown only when one passage naming the drug carries all of it.
   const carried = (text: string, among: { text: string }[], percent = true) => { const patterns = strengths(text, percent); return !patterns.length || among.some(p => patterns.every(pattern => pattern.test(p.text))); };
   const counted = new Map<number, { drug: string; dose: string }>();
@@ -362,12 +512,13 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
     if (!named.length) return { drug: r.drug, dose: r.dose, status: "removed", evidenceIds: [] };
     // A dose that is only a tablet or capsule count tries the tablet rule first, which also shows the strength per tablet;
     // otherwise the count is read as before.
-    const tablet = new RegExp(String.raw`\d\s*${COUNT_UNIT}`, "i").test(r.dose) && !MASS.test(r.dose) ? tabletDose(r, dosingFor(r.drug)) : undefined;
+    const tablet = new RegExp(String.raw`\d\s*${COUNT_UNIT}`, "i").test(r.dose) ? tabletDose(r, dosingFor(r.drug), passages.filter(p => p.about).map(p => ({ ...p, text: p.dosing }))) : undefined;
     if (tablet) { counted.set(i, { drug: tablet.drug, dose: tablet.dose }); return { drug: r.drug, dose: r.dose, status: "verified", evidenceIds: tablet.evidenceIds }; }
+    if (tablet === null) return { drug: r.drug, dose: r.dose, status: "doseRemoved", evidenceIds: named.map(p => p.id) };
     const patterns = strengths(r.dose + " " + r.drug, true, true);
     // "3x1mg", "2-3x2%", "1mg 3 kali sehari", "1mg x 3", "1mg tiap 8 jam", "q8h" and "tid" are several doses; the "x3" of "1x3g" is not a frequency.
     const several = /\b(?:bid|tid|qid|bd)\b/i.test(r.dose) || [...r.dose.matchAll(/(?<![\d.,])(\d+)\s*(?:[x×]|kali)|[x×]\s*(\d+)(?![\d.,]*\s*[a-zµμ%])|(?:tiap\s*|q)(\d+)\s*(?:jam|h)\b/gi)].some(m => m[3] ? Number(m[3]) < 24 : Number(m[1] ?? m[2]) >= 2);
-    const dosing = patterns.length ? dosingFor(r.drug).filter(p => owned(p.text, r.drug, p.fornas).some(({ from, spans }) => patterns.every(pattern => doses(pattern, p.text, from, spans, several)))) : [];
+    const dosing = patterns.length ? dosingFor(r.drug).filter(p => owned(p.text, r.drug, p.fornas).some(({ from, spans }) => patterns.every(pattern => doses(pattern, p.text, from, spans, several, diabetic ? timesADay(r.dose) : 0)))) : [];
     return dosing.length ? { drug: r.drug, dose: r.dose, status: "verified", evidenceIds: dosing.map(p => p.id) } : { drug: r.drug, dose: r.dose, status: "doseRemoved", evidenceIds: named.map(p => p.id) };
   });
   const kept = therapy.regimen.filter((_, i) => drugs[i].status !== "removed");
