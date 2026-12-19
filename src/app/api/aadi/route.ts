@@ -1,6 +1,6 @@
 import { createAadiGateway } from "../../../lib/aadi/gateway";
 import { selectedAadiModel, aadiStepBudgetUsd, aadiGatewayTimeoutMs, aadiTargetedGatewayTimeoutMs } from "../../../lib/aadi/model-profile";
-import { retrieveTheOracleGrounding, retrieveTheOracleTherapyGrounding, warmTheOracleGrounding } from "../../../lib/theoracle-grounding";
+import { retrieveTheOracleCatalogueGrounding, retrieveTheOracleGrounding, retrieveTheOracleTherapyGrounding, warmTheOracleGrounding } from "../../../lib/theoracle-grounding";
 import { getAuthConfig, getBetaAccess } from "../../../lib/auth/server";
 import { accessFailure } from "../../../lib/auth/access";
 import { syncPrincipal } from "../../../lib/sync/principal";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 const targetedTherapy = process.env.AADI_TARGETED_THERAPY !== "false";
 // Closed beta: SENTRAPEDIA_PUBLIC_ORIGIN admits one https origin behind the server's reverse proxy; AADI_MAX_CONCURRENT (1-8) lets several
 // analyses run at once. Both unset keep the local-only, one-at-a-time workspace.
-const gateway = createAadiGateway({ baseUrl: process.env.AADI_SERVICE_URL, token: process.env.AADI_SERVICE_TOKEN, model: selectedAadiModel, maxCostUsd: aadiStepBudgetUsd, timeoutMs: targetedTherapy ? aadiTargetedGatewayTimeoutMs : aadiGatewayTimeoutMs, retrieveGrounding: retrieveTheOracleGrounding, retrieveTherapyGrounding: retrieveTheOracleTherapyGrounding, targetedTherapy, publicOrigin: process.env.SENTRAPEDIA_PUBLIC_ORIGIN, maxConcurrent: Number(process.env.AADI_MAX_CONCURRENT || 1), queue: analysisQueue, limits: analysisLimits(targetedTherapy), catalogue: () => loadCatalogue().diseases });
+const gateway = createAadiGateway({ baseUrl: process.env.AADI_SERVICE_URL, token: process.env.AADI_SERVICE_TOKEN, model: selectedAadiModel, maxCostUsd: aadiStepBudgetUsd, timeoutMs: targetedTherapy ? aadiTargetedGatewayTimeoutMs : aadiGatewayTimeoutMs, retrieveGrounding: retrieveTheOracleGrounding, retrieveTherapyGrounding: retrieveTheOracleTherapyGrounding, retrieveCatalogueGrounding: retrieveTheOracleCatalogueGrounding, targetedTherapy, publicOrigin: process.env.SENTRAPEDIA_PUBLIC_ORIGIN, maxConcurrent: Number(process.env.AADI_MAX_CONCURRENT || 1), queue: analysisQueue, limits: analysisLimits(targetedTherapy), catalogue: () => loadCatalogue().diseases });
 // Keep the public health probe fast. Run one warm-up at a time and cool down retries after a failure.
 let oracleReady = false;
 let warming = false;

@@ -12,6 +12,7 @@ vi.mock("../src/lib/aadi/gateway", () => ({ createAadiGateway: () => ({ health: 
 vi.mock("../src/lib/theoracle-grounding", () => ({
   retrieveTheOracleGrounding: vi.fn(),
   retrieveTheOracleTherapyGrounding: vi.fn(),
+  retrieveTheOracleCatalogueGrounding: vi.fn(),
   warmTheOracleGrounding: state.warm,
 }));
 vi.mock("../src/lib/theoracle-catalogue", () => ({ loadCatalogue: () => ({ installed: state.installed }) }));

@@ -230,6 +230,22 @@ export async function retrieveTheOracleGrounding(caseData: CaseState, options: R
   });
 }
 
+/** Every passage of the named catalogue entries, best match to the diagnosis first and without the relevance floor: the gate
+ *  picks from them (catalogueGrounding), so this bundle may exceed the size of a stored one. */
+export async function retrieveTheOracleCatalogueGrounding(titles: readonly string[], caseData: CaseState, diagnosis: { icd10: string; label: string }, options: RetrieveOptions = {}): Promise<TheOracleGroundingBundle> {
+  const query = therapyQuery(caseData, diagnosis);
+  const index = await indexFor(options);
+  const { manifest, chunks } = index;
+  const { ranked, scores } = await rankChunks(index, query);
+  const evidence = ranked.filter(i => chunks[i].origin === "ssot" && titles.includes(chunks[i].title)).map(i => evidenceItem(chunks[i], scores[i])).filter(item => item.text && !sourceTriggersAadiPrivacy(item));
+  return freezeBundle({
+    version: THEORACLE_GROUNDING_CAPABILITY,
+    corpus: { name: "TheOracle", indexSha256: manifest.indexSha256, embeddingModel: { id: manifest.model.id, revision: manifest.model.revision, dtype: manifest.model.dtype, dims: manifest.model.dims }, retrievedAt: (options.now ?? (() => new Date()))().toISOString(), reviewProvenance: REVIEW_PROVENANCE },
+    queryDigest: sha256(query),
+    evidence: evidence.map((item, i) => ({ ...item, retrievalRank: i + 1 })),
+  });
+}
+
 const THERAPY_DOSE_EVIDENCE = 4;
 
 function therapyQuery(caseData: CaseState, diagnosis: { icd10: string; label: string }): string {

@@ -56,6 +56,8 @@ export async function requestAadiAnalysis(caseData: CaseState, options: { signal
   if (!("grounding" in data) || !validTheOracleGrounding(data.grounding)) throw new Error("Respons analisis tidak dapat diverifikasi.");
   const therapyGrounding = "therapyGrounding" in data ? data.therapyGrounding : undefined;
   if (therapyGrounding !== undefined && !validTheOracleGrounding(therapyGrounding)) throw new Error("Respons analisis tidak dapat diverifikasi.");
+  const catalogueGrounding = "catalogueGrounding" in data ? data.catalogueGrounding : undefined;
+  if (catalogueGrounding !== undefined && !validTheOracleGrounding(catalogueGrounding)) throw new Error("Respons analisis tidak dapat diverifikasi.");
   const evidenceGate = "evidenceGate" in data ? data.evidenceGate : undefined;
   if (evidenceGate !== undefined && !validGate(evidenceGate)) throw new Error("Respons analisis tidak dapat diverifikasi.");
   // The pipeline trace is optional and informational: a malformed one is dropped, never an error.
@@ -66,6 +68,6 @@ export async function requestAadiAnalysis(caseData: CaseState, options: { signal
   addCatalogueRecords(catalogue);
   await ensureCatalogueIndex(fetchFn);
   // Therapy is re-checked with the one strict rule, also when the server sent a report, so no unchecked dose reaches a draft.
-  const { result, gate } = applyTherapyGate(data.result, gateEvidence(therapyGrounding, data.grounding), evidenceGate);
-  return { case: snapshot, result, traceId: data.traceId, createdAt: data.createdAt, grounding: data.grounding, ...(therapyGrounding ? { therapyGrounding } : {}), ...(gate ? { evidenceGate: gate } : {}), ...(pipeline ? { pipeline } : {}), ...(catalogue.length ? { catalogue } : {}) };
+  const { result, gate } = applyTherapyGate(data.result, gateEvidence(therapyGrounding, data.grounding, catalogueGrounding), evidenceGate);
+  return { case: snapshot, result, traceId: data.traceId, createdAt: data.createdAt, grounding: data.grounding, ...(therapyGrounding ? { therapyGrounding } : {}), ...(catalogueGrounding ? { catalogueGrounding } : {}), ...(gate ? { evidenceGate: gate } : {}), ...(pipeline ? { pipeline } : {}), ...(catalogue.length ? { catalogue } : {}) };
 }

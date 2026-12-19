@@ -1,6 +1,6 @@
 import { boundedBody, createEnginePost, ServiceFailure } from "./gateway-transport";
 import { containsIdentity, validCase, validResult, type AadiResult } from "./contract";
-import { applyTherapyGate, gateEvidence, type EvidenceGateReport } from "../theoracle-evidence-gate";
+import { applyTherapyGate, catalogEntries, catalogueGrounding, gateEvidence, type EvidenceGateReport } from "../theoracle-evidence-gate";
 import { recordsForCodes, type Disease } from "../theoracle";
 import { aadiServiceVersion } from "./model-profile";
 import { THEORACLE_GROUNDING_CAPABILITY, TheOracleGroundingError, validTheOracleGrounding, type TheOracleGroundingBundle } from "../theoracle-grounding-types";
@@ -9,7 +9,7 @@ import type { AnalysisQueue, QueueRefusal } from "./queue";
 import type { AnalysisLimits } from "./limits";
 import { isAnalysisStage, type StageEvent } from "./stage-stream";
 
-type Options = { queue?: AnalysisQueue; limits?: AnalysisLimits; fetchFn?: typeof fetch; baseUrl?: string; token?: string; timeoutMs?: number; model?: string; maxCostUsd?: number; retrieveGrounding?: (caseData: CaseState) => Promise<TheOracleGroundingBundle>; retrieveTherapyGrounding?: (caseData: CaseState, diagnosis: { icd10: string; label: string }) => Promise<TheOracleGroundingBundle>; targetedTherapy?: boolean; retrievalTimeoutMs?: number; publicOrigin?: string; maxConcurrent?: number; log?: (entry: StageLog) => void; catalogue?: () => readonly Disease[] };
+type Options = { queue?: AnalysisQueue; limits?: AnalysisLimits; fetchFn?: typeof fetch; baseUrl?: string; token?: string; timeoutMs?: number; model?: string; maxCostUsd?: number; retrieveGrounding?: (caseData: CaseState) => Promise<TheOracleGroundingBundle>; retrieveTherapyGrounding?: (caseData: CaseState, diagnosis: { icd10: string; label: string }) => Promise<TheOracleGroundingBundle>; retrieveCatalogueGrounding?: (titles: readonly string[], caseData: CaseState, diagnosis: { icd10: string; label: string }) => Promise<TheOracleGroundingBundle>; targetedTherapy?: boolean; retrievalTimeoutMs?: number; publicOrigin?: string; maxConcurrent?: number; log?: (entry: StageLog) => void; catalogue?: () => readonly Disease[] };
 export interface StageLog { traceId: string; stage: string; ms: number; ok: boolean; code?: string }
 // Targeted retrieval limit: a cold start loads the index and hashes the model files (measured 2.5-3 s).
 const RETRIEVAL_TIMEOUT_MS = 15000;
@@ -219,8 +219,13 @@ export function createAadiGateway(options: Options = {}) {
               : "Referensi atau langkah terapi Oracle tidak tersedia; terapi dan dosis tidak ditampilkan.");
           } finally { stage.abort(); }
         }
+        let catalogueDoses: TheOracleGroundingBundle | undefined;
         if (final.therapy) {
-          const gated = await timed("gate", async () => applyTherapyGate(final, gateEvidence(therapyGrounding, grounding)));
+          const drafted = final.therapy;
+          const entries = target && options.retrieveCatalogueGrounding ? catalogEntries(target) : [];
+          // A failed lookup is logged and costs only the extra passages: the gate then runs on the searches alone, as before.
+          if (target && entries.length) catalogueDoses = await timed("retrieve_catalogue", async () => catalogueGrounding(drafted, gateEvidence(therapyGrounding, grounding), await options.retrieveCatalogueGrounding!(entries, caseData, target), target), THERAPY_RESERVE_MS / 2).catch(() => undefined);
+          const gated = await timed("gate", async () => applyTherapyGate(final, gateEvidence(therapyGrounding, grounding, catalogueDoses)));
           evidenceGate = gated.gate;
           final = gated.result;
         }
@@ -228,7 +233,7 @@ export function createAadiGateway(options: Options = {}) {
         completed = true;
         // Only the catalogue records this result cites travel to the browser (Gaffer, 2026-11-18), for the draft's narratives.
         const catalogue = recordsForCodes(options.catalogue?.() ?? [], Object.values(final.differential).flat().map(d => d.icd10));
-        return reply({ result: final, traceId, createdAt, ...(catalogue.length ? { catalogue } : {}), ...(grounding ? { grounding } : {}), ...(therapyGrounding ? { therapyGrounding } : {}), ...(evidenceGate ? { evidenceGate } : {}), pipeline: { path: targeted ? "targeted" : "legacy", stages } });
+        return reply({ result: final, traceId, createdAt, ...(catalogue.length ? { catalogue } : {}), ...(grounding ? { grounding } : {}), ...(therapyGrounding ? { therapyGrounding } : {}), ...(catalogueDoses ? { catalogueGrounding: catalogueDoses } : {}), ...(evidenceGate ? { evidenceGate } : {}), pipeline: { path: targeted ? "targeted" : "legacy", stages } });
       } catch (error) {
         if (!timedOut && !controller.signal.aborted && error instanceof TheOracleGroundingError) return failure(error.code, error.message, error.code === "THEORACLE_UNAVAILABLE" ? 503 : 422);
         return failure(timedOut ? "TIMEOUT" : controller.signal.aborted ? "ABORTED" : "NETWORK", timedOut ? "Analisis melewati batas waktu. Tidak ada hasil yang disimpan." : controller.signal.aborted ? "Analisis dibatalkan." : "Layanan analisis tidak dapat dihubungi atau respons tidak dapat dibaca.", timedOut ? 504 : controller.signal.aborted ? 499 : 502);

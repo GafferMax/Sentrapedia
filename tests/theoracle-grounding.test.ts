@@ -11,6 +11,7 @@ import {
   retrieveTheOracleGrounding,
   THEORACLE_MIN_SIMILARITY,
   retrieveTheOracleTherapyGrounding,
+  retrieveTheOracleCatalogueGrounding,
   warmTheOracleGrounding,
   type TheOracleManifest,
 } from "../src/lib/theoracle-grounding";
@@ -135,6 +136,13 @@ describe("TheOracle vector grounding", () => {
     const error: unknown = await retrieveTheOracleTherapyGrounding(caseFor("batuk"), { icd10: "J18.9", label: "Pneumonia" }, { indexDir: fixtureIndex(false, onlyContact), embedder }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(TheOracleGroundingError);
     expect(error).toMatchObject({ code: "THEORACLE_NO_MATCH" });
+  });
+
+  it("returns every passage of the named catalogue entries, also below the floor, without a passage that looks like an identity", async () => {
+    const ssot = (id: string, title: string, body: string, vector: number[]) => ({ ...chunk(id, title, body, vector), origin: "ssot" });
+    const items = [...fixtureChunks, ssot("S1", "Pneumonia", "Batuk.", [0, 1, 0]), ssot("S2", "Pneumonia", "Amoksisilin 3 x 500 mg.", [1, 0, 0]), ssot("S3", "Pneumonia", "Hubungi 081234567890.", [1, 0, 0]), ssot("S4", "Asma", "Salbutamol 2 mg.", [1, 0, 0]), chunk("S5", "Pneumonia", "Bukan katalog.", [1, 0, 0])];
+    const bundle = await retrieveTheOracleCatalogueGrounding(["Pneumonia"], caseFor("batuk"), { icd10: "J18.9", label: "Pneumonia" }, { indexDir: fixtureIndex(false, items), embedder: fakeEmbedder([]) });
+    expect(bundle.evidence.map(item => [item.evidenceId, item.retrievalRank, item.similarity])).toEqual([["S2", 1, 1], ["S1", 2, 0]]);
   });
 
   describe("relevance floor", () => {
