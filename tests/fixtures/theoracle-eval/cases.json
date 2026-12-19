@@ -99,8 +99,7 @@
       "id": "g08", "about": "the other weight band's count is not verified",
       "query": "Demam menggigil berkala setelah pulang dari Papua", "diagnosis": { "icd10": "B50.9", "label": "Malaria falsiparum" }, "evidence": ["mal-1", "mal-3"],
       "regimen": [{ "drug": "Dihidroartemisinin + Piperakuin", "dose": "1x3tablet", "route": "PO", "duration": "3 hari", "note": "dosis untuk berat badan >60kg" }],
-      "expected": [{ "status": "doseRemoved" }],
-      "knownGap": "Found by this eval on 2026-11-26: the tablet rule reads a weight band only as one number before kg (BB 60 kg), not as a range (BB 41-59 kg), so the 3-tablet clause counts as having no weight band and verifies for any weight. Runs as an expected failure until the gate is fixed."
+      "expected": [{ "status": "doseRemoved" }]
     },
     {
       "id": "g09", "about": "a dose from another disease's passage does not verify",

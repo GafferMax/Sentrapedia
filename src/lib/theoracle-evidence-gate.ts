@@ -205,9 +205,13 @@ const catalogEntries = (diagnosis: { icd10: string }) => {
   const codes = [code, ...(CATALOG_CODE[code.slice(0, 3)] ? [CATALOG_CODE[code.slice(0, 3)]] : [])];
   return catalogueIndex().filter(d => codes.some(c => referenceIncludes(d.kode, c))).map(d => d.nama);
 };
+// A word is common only among other diseases' names: the diagnosis's own entries do not count (g06: "diabetes" is in three
+// names, two of them type 2's own neighbours, and must still single out diabetes).
 const diagnosisWords = (diagnosis: { icd10: string; label: string }) => {
-  return new Set([diagnosis.label, ...catalogEntries(diagnosis)]
-    .flatMap(name => [...tokens(name).filter(word => word.length >= 4 && (catalogStats().counts.get(word) ?? 0) < 3), ...(name === name.toUpperCase() ? [] : (name.match(/\b[A-Z]{2,}\b/g) ?? []).filter(word => !/^[IVXL]+$/.test(word)).flatMap(tokens))])
+  const own = catalogEntries(diagnosis);
+  const others = (word: string) => (catalogStats().counts.get(word) ?? 0) - own.filter(name => tokens(name).includes(word)).length;
+  return new Set([diagnosis.label, ...own]
+    .flatMap(name => [...tokens(name).filter(word => word.length >= 4 && others(word) < 3), ...(name === name.toUpperCase() ? [] : (name.match(/\b[A-Z]{2,}\b/g) ?? []).filter(word => !/^[IVXL]+$/.test(word)).flatMap(tokens))])
     .filter(word => !GENERIC.has(word)).flatMap(word => [word, ...(SYNONYMS[word] ?? [])]));
 };
 const number = (value: string) => value.replace(/[.,]/g, "[.,]").replace(/\s+/g, "\\s*");
@@ -267,7 +271,8 @@ const timesOf = (text: string) => {
   return digits ? Number(digits) : word ? TIMES[word] : undefined;
 };
 const timesText = (n: number) => n === 1 ? "sekali sehari" : `${["", "", "dua", "tiga", "empat"][n] ?? n} kali sehari`;
-const WEIGHT = new RegExp(String.raw`(?:\bBB\b|berat\s*badan)\)?\s*(?:\(BB\))?[^\d;]{0,20}?(\d{2,3})\s*kg`, "gi");
+// A band is one number ("BB 60 kg") or a range ("BB 41-59 kg"); the draft must name every number of it (g08).
+const WEIGHT = new RegExp(String.raw`(?:\bBB\b|berat\s*badan)\)?\s*(?:\(BB\))?[^\d;]{0,20}?(\d{2,3})(?:\s*[${DASH}]\s*(\d{2,3}))?\s*kg`, "gi");
 const PER_TABLET = /(?:tiap|setiap|per)\s+(?:tablet|kaplet|kapsul)\s+(?:mengandung|berisi)\s*:?\s*([^.;]{0,200})/gi;
 const tabletDose = (r: AadiTherapy["regimen"][number], passages: { id: string; text: string; fornas: boolean }[]) => {
   const count = new RegExp(String.raw`(?<![\d.,])(\d+)\s*${COUNT_UNIT}`, "i").exec(r.dose);
@@ -283,7 +288,7 @@ const tabletDose = (r: AadiTherapy["regimen"][number], passages: { id: string; t
   const ownCount = new RegExp(String.raw`(?<![\d.,])(?<![${DASH}]\s*)${count[1]}\s*${COUNT_UNIT}`, "i");
   const weighed = (r.dose + " " + r.note + " " + r.duration);
   const counted = passages.filter(p => p.text.split(/;|\n|,(?!\d)|\.\s/).some(clause => {
-    const weights = [...clause.matchAll(WEIGHT)].map(m => m[1]);
+    const weights = [...clause.matchAll(WEIGHT)].flatMap(m => m.slice(1).filter(Boolean));
     if (!weights.every(w => new RegExp(`(?<!\\d)${w}(?!\\d)`).test(weighed))) return false;
     return clause.split(/\s(?:dan|serta|atau)\s/i).some(part => {
       const words = tokens(part);
