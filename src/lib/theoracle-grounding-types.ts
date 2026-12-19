@@ -1,6 +1,8 @@
 import { filledText, record } from "./guards";
 
 export const THEORACLE_GROUNDING_CAPABILITY = "theoracle-grounding-v2" as const;
+/** The most passages a stored or sent bundle holds. */
+export const MAX_GROUNDING_EVIDENCE = 6;
 
 // Evidence text is the stored chunk without its metadata header, whitespace collapsed;
 // textSha256 identifies the stored chunk in theoracle/index/chunks.jsonl.
@@ -49,7 +51,7 @@ export class TheOracleGroundingError extends Error {
 const hash = (value: unknown): boolean => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 export function validTheOracleGrounding(value: unknown): value is TheOracleGroundingBundle {
-  if (!record(value) || value.version !== THEORACLE_GROUNDING_CAPABILITY || !record(value.corpus) || value.corpus.name !== "TheOracle" || !hash(value.corpus.indexSha256) || !filledText(value.corpus.retrievedAt, 64) || !Number.isFinite(Date.parse(value.corpus.retrievedAt)) || !filledText(value.corpus.reviewProvenance, 500) || !hash(value.queryDigest) || !Array.isArray(value.evidence) || value.evidence.length < 1 || value.evidence.length > 6) return false;
+  if (!record(value) || value.version !== THEORACLE_GROUNDING_CAPABILITY || !record(value.corpus) || value.corpus.name !== "TheOracle" || !hash(value.corpus.indexSha256) || !filledText(value.corpus.retrievedAt, 64) || !Number.isFinite(Date.parse(value.corpus.retrievedAt)) || !filledText(value.corpus.reviewProvenance, 500) || !hash(value.queryDigest) || !Array.isArray(value.evidence) || value.evidence.length < 1 || value.evidence.length > MAX_GROUNDING_EVIDENCE) return false;
   const model = value.corpus.embeddingModel;
   if (!record(model) || !filledText(model.id, 200) || !/^[a-f0-9]{40}$/.test(String(model.revision)) || !filledText(model.dtype, 16) || typeof model.dims !== "number" || !Number.isSafeInteger(model.dims) || model.dims < 1) return false;
   return value.evidence.every((item: unknown, index: number) => {

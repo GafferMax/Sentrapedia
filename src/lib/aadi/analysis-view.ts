@@ -27,9 +27,9 @@ export function analysisView(message: Pick<Message, "sourceText" | "content" | "
   const focus = message.mode ? aadiFocus(message.mode) : undefined;
   const storedGate = validGate(source.evidenceGate) ? source.evidenceGate : undefined;
   const traceId = typeof source.traceId === "string" ? source.traceId : "", createdAt = typeof source.createdAt === "string" ? source.createdAt : "";
-  const original = message.originalContent ?? aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate) + theOracleCitations(source.grounding, source.therapyGrounding, storedGate);
+  const original = message.originalContent ?? aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate) + theOracleCitations(source.grounding, source.therapyGrounding, storedGate, source.catalogueGrounding);
   if (message.content !== original) return null;
-  const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding), storedGate);
+  const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding, source.catalogueGrounding), storedGate);
   return {
     ...(focus ? { focus } : {}),
     discussion: { facts: caseFacts(stored.data), missing: result.missingInformation, ...(result.reasoningNote?.trim() ? { note: result.reasoningNote.trim() } : {}) },

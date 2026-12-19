@@ -20,16 +20,17 @@ export {
 const gateLine: Record<GateStatus, string> = { verified: "dosis terverifikasi", doseRemoved: "dosis tidak ditemukan di Oracle, cek pedoman", removed: "tidak ditampilkan, indikasi tidak terverifikasi di Oracle" };
 const passages = (bundle: TheOracleGroundingBundle) => bundle.evidence.map(item => `- ${item.source.title} [${item.evidenceId}] · kemiripan ${item.similarity}\n  ${item.text}`).join("\n\n");
 
-export function theOracleCitations(grounding: unknown, therapyGrounding?: unknown, gate?: unknown): string {
+export function theOracleCitations(grounding: unknown, therapyGrounding?: unknown, gate?: unknown, catalogueGrounding?: unknown): string {
   if (!validTheOracleGrounding(grounding)) return "";
   const therapy = validTheOracleGrounding(therapyGrounding) ? "\n\nReferensi terapi (dicari memakai diagnosis):\n\n" + passages(therapyGrounding) : "";
+  const doses = validTheOracleGrounding(catalogueGrounding) ? "\n\nReferensi dosis (dari katalog diagnosis kerja):\n\n" + passages(catalogueGrounding) : "";
   // A verified dose names the guideline it matched; the evidence IDs stay in the stored source.
-  const evidence = [grounding, ...(validTheOracleGrounding(therapyGrounding) ? [therapyGrounding] : [])].flatMap(bundle => bundle.evidence);
+  const evidence = [grounding, therapyGrounding, catalogueGrounding].filter(validTheOracleGrounding).flatMap(bundle => bundle.evidence);
   const sources = (ids: string[]) => [...new Set(evidence.filter(item => ids.includes(item.evidenceId)).map(item => readableSource(item.source.title)))].join(", ");
   const verification = validGate(gate) ? `\n\n### ${therapyCheckTitle}\n\n` + [gate.reason, ...gate.drugs.map(d => `- ${capital(d.status === "verified" ? d.drug : unstrength(d.drug))}: ${gateLine[d.status]}${d.status === "verified" && sources(d.evidenceIds) ? ` (${sources(d.evidenceIds)})` : ""}`)].filter(Boolean).join("\n") : "";
   // Appended to part 9, which always comes last and ends after the marker, so both sit in its
   // "Referensi dan jejak analisis" fold rather than in parts of their own (Gaffer, 2026-10-20).
-  return `\n\n### ${theOracleReferencesTitle}\n\nReferensi yang dipilih sebelum analisis:\n\n` + passages(grounding) + therapy + verification;
+  return `\n\n### ${theOracleReferencesTitle}\n\nReferensi yang dipilih sebelum analisis:\n\n` + passages(grounding) + therapy + doses + verification;
 }
 
 // The fold text split around the guideline passages, which show as compact titles; null when it has none.
@@ -57,7 +58,7 @@ export function theOracleSourceLinks(message: Pick<Message, "sourceText">) {
   try {
     const source = parseStoredSource(message.sourceText);
     if (!source || !validTheOracleGrounding(source.grounding)) return [];
-    const bundles = [source.grounding, ...("therapyGrounding" in source && validTheOracleGrounding(source.therapyGrounding) ? [source.therapyGrounding] : [])];
+    const bundles = [source.grounding, source.therapyGrounding, source.catalogueGrounding].filter(validTheOracleGrounding);
     // Diagnosis and therapy retrieval can return the same passage; it is listed once.
     const links = bundles.flatMap(bundle => bundle.evidence.map(item => ({ id: item.evidenceId, label: item.source.title, text: item.text })));
     return links.filter((link, index) => links.findIndex(other => other.id === link.id) === index);
@@ -78,7 +79,7 @@ export function aadiTraceId(message: Pick<Message, "sourceText">): string | null
 export function sourceForDisplay(message: Pick<Message, "sourceText">): string | undefined {
   const source = readAadiSource(message.sourceText);
   if (!source) return message.sourceText;
-  return JSON.stringify({ case: source.case, traceId: source.traceId, createdAt: source.createdAt, ...(validTheOracleGrounding(source.grounding) ? { grounding: source.grounding } : {}), ...(validTheOracleGrounding(source.therapyGrounding) ? { therapyGrounding: source.therapyGrounding } : {}) }, null, 2);
+  return JSON.stringify({ case: source.case, traceId: source.traceId, createdAt: source.createdAt, ...(validTheOracleGrounding(source.grounding) ? { grounding: source.grounding } : {}), ...(validTheOracleGrounding(source.therapyGrounding) ? { therapyGrounding: source.therapyGrounding } : {}), ...(validTheOracleGrounding(source.catalogueGrounding) ? { catalogueGrounding: source.catalogueGrounding } : {}) }, null, 2);
 }
 
 // The case and result stored with an AADI answer; a local draft or an unreadable source has none.
@@ -114,17 +115,17 @@ function deriveContent(message: ContentSource): string {
     const source = readAadiSource(message.sourceText);
     const analysis = readStoredCase(source);
     if (!source || !analysis || typeof source.traceId !== "string" || typeof source.createdAt !== "string") return message.content;
-    const { grounding, therapyGrounding } = source;
+    const { grounding, therapyGrounding, catalogueGrounding } = source;
     const stored = validGate(source.evidenceGate) ? source.evidenceGate : undefined;
     if (Array.isArray(source.catalogue)) addCatalogueRecords(source.catalogue.filter(validDisease));
     // Saved therapy is gated again with the current gate against its stored bundle, as the gateway does: a draft saved before
     // the gate holds the model's doses unchecked, and an earlier gate may have verified a dose a later one rejects.
-    const { result, gate } = applyTherapyGate(analysis.result, gateEvidence(therapyGrounding, grounding), stored);
-    return aadiDraft(result, source.traceId, source.createdAt, analysis.data, message.mode ? aadiFocus(message.mode) : undefined, gate) + theOracleCitations(grounding, therapyGrounding, gate);
+    const { result, gate } = applyTherapyGate(analysis.result, gateEvidence(therapyGrounding, grounding, catalogueGrounding), stored);
+    return aadiDraft(result, source.traceId, source.createdAt, analysis.data, message.mode ? aadiFocus(message.mode) : undefined, gate) + theOracleCitations(grounding, therapyGrounding, gate, catalogueGrounding);
   } catch { return message.content; }
 }
 
 export function aadiMessage(analysis: AadiAnalysis, reviewDefaults?: ReviewItem[], mode: ModeId = "ddx"): Message {
-  const content = aadiDraft(analysis.result, analysis.traceId, analysis.createdAt, analysis.case, aadiFocus(mode), analysis.evidenceGate) + theOracleCitations(analysis.grounding, analysis.therapyGrounding, analysis.evidenceGate);
+  const content = aadiDraft(analysis.result, analysis.traceId, analysis.createdAt, analysis.case, aadiFocus(mode), analysis.evidenceGate) + theOracleCitations(analysis.grounding, analysis.therapyGrounding, analysis.evidenceGate, analysis.catalogueGrounding);
   return { id: newId(), role: "assistant", mode, content, originalContent: content, createdAt: analysis.createdAt, reviewStatus: "draft", reviewItems: freshReview(reviewDefaults), sourceText: JSON.stringify({ kind: "AADI", contractVersion: "1", ...analysis, theOracleSource: { ...theOracleSource, version: catalogueMeta()?.version, declaredCategories: catalogueMeta()?.declaredCategories }, review: "belum ditinjau" }) };
 }

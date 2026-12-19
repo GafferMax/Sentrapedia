@@ -1,5 +1,5 @@
 import type { AadiResult, AadiTherapy } from "./aadi/contract";
-import { validTheOracleGrounding, type TheOracleGroundingBundle } from "./theoracle-grounding-types";
+import { MAX_GROUNDING_EVIDENCE, validTheOracleGrounding, type TheOracleGroundingBundle } from "./theoracle-grounding-types";
 import { catalogueIndex, referenceIncludes, type CatalogueEntry } from "./theoracle";
 import { objectLike } from "./guards";
 
@@ -203,7 +203,7 @@ const GENERIC = new Set(["kronis", "infeksi", "tanpa", "dengan", "komplikasi", "
 // and ambeien or wasir for hemoroid (since SSOT v0.6 the catalog has one hemoroid entry, without those lay names).
 const CATALOG_CODE: Record<string, string> = { I84: "K64" };
 const SYNONYMS: Record<string, string[]> = { hiv: ["odha"], hemoroid: ["ambeien", "wasir"] };
-const catalogEntries = (diagnosis: { icd10: string }) => {
+export const catalogEntries = (diagnosis: { icd10: string }) => {
   const code = diagnosis.icd10.trim().toUpperCase();
   const codes = [code, ...(CATALOG_CODE[code.slice(0, 3)] ? [CATALOG_CODE[code.slice(0, 3)]] : [])];
   return catalogueIndex().filter(d => codes.some(c => referenceIncludes(d.kode, c))).map(d => d.nama);
@@ -464,11 +464,30 @@ const tabletDose = (r: AadiTherapy["regimen"][number], evidence: { id: string; t
 };
 
 // The gate reads the therapy passages and then the diagnosis passages of the same case, each passage once: a dose the
-// diagnosis retrieval found (tenofovir 300 mg for HIV) is evidence too, and both bundles are cited with the draft.
-export function gateEvidence(therapyGrounding: unknown, grounding: unknown): TheOracleGroundingBundle | undefined {
-  const tx = validTheOracleGrounding(therapyGrounding) ? therapyGrounding : undefined;
-  const dx = validTheOracleGrounding(grounding) ? grounding : undefined;
-  return tx && dx ? { ...tx, evidence: [...tx.evidence, ...dx.evidence.filter(e => !tx.evidence.some(t => t.evidenceId === e.evidenceId))] } : tx ?? dx;
+// diagnosis retrieval found (tenofovir 300 mg for HIV) is evidence too, and both bundles are cited with the draft. The dose
+// passages of the diagnosis's own catalogue entry (catalogueGrounding) come last.
+export function gateEvidence(...groundings: unknown[]): TheOracleGroundingBundle | undefined {
+  const [first, ...rest] = groundings.filter(validTheOracleGrounding);
+  return first && rest.reduce((all, next) => ({ ...all, evidence: [...all.evidence, ...next.evidence.filter(e => !all.evidence.some(a => a.evidenceId === e.evidenceId))] }), first);
+}
+
+/** The passages of the diagnosis's own catalogue entry (`entry`, all of them) that verify a drafted dose the searches found no
+ *  evidence for (Gaffer, 2026-12-19). The dose is decided on the whole entry, so a passage that ties a count to a body weight
+ *  still withholds it; one passage per drug is kept where one is enough, within the size of a stored bundle. */
+export function catalogueGrounding(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, entry: TheOracleGroundingBundle, diagnosis: { icd10: string; label: string }): TheOracleGroundingBundle | undefined {
+  const found = bundle?.evidence ?? [];
+  const missed = entry.evidence.filter(e => !found.some(f => f.evidenceId === e.evidenceId));
+  const gate = (extra: typeof missed) => gateTherapy(therapy, { ...entry, evidence: [...found, ...extra] }, diagnosis).report.drugs;
+  const before = gate([]);
+  const picked = new Set<string>();
+  gate(missed).forEach((drug, i) => {
+    if (before[i].status === "verified" || drug.status !== "verified") return;
+    const needed = missed.filter(e => drug.evidenceIds.includes(e.evidenceId));
+    const alone = needed.find(e => gate([e])[i].status === "verified");
+    const all = new Set([...picked, ...(alone ? [alone] : needed).map(e => e.evidenceId)]);
+    if (all.size <= MAX_GROUNDING_EVIDENCE) all.forEach(id => picked.add(id));
+  });
+  return picked.size ? { ...entry, evidence: missed.filter(e => picked.has(e.evidenceId)).map((e, i) => ({ ...e, retrievalRank: i + 1 })) } : undefined;
 }
 
 // A cross-referenced dose (SSOT v0.6, `sumber` "rujukan silang") is another disease's general dose (Gaffer, 2026-10-23): its

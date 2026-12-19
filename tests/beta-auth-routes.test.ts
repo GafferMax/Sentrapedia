@@ -19,7 +19,7 @@ const gatewayFake = vi.hoisted(() => ({
 }));
 // The guards open a database pool and are server-only; their own rules are in aadi-guardrails.test.ts.
 vi.mock("../src/lib/aadi/server-guards", () => ({ analysisQueue: guardFakes.queue, analysisLimits: (targeted: boolean) => ({ ...guardFakes.limits, targeted }) }));
-vi.mock("../src/lib/theoracle-grounding", () => ({ retrieveTheOracleGrounding: async () => undefined, retrieveTheOracleTherapyGrounding: async () => undefined, warmTheOracleGrounding: async () => false }));
+vi.mock("../src/lib/theoracle-grounding", () => ({ retrieveTheOracleGrounding: async () => undefined, retrieveTheOracleTherapyGrounding: async () => undefined, retrieveTheOracleCatalogueGrounding: async () => undefined, warmTheOracleGrounding: async () => false }));
 
 const incoming = () => new Request("http://127.0.0.1:3101/api/aadi", { method: "POST", headers: { Origin: "http://127.0.0.1:3101", "Content-Type": "application/json" }, body: JSON.stringify({ case: "fixture" }) });
 const accepted = { version: "sentrapedia-beta-v3", acceptedAt: "2026-10-24T00:00:00.000Z" };
