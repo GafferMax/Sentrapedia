@@ -98,6 +98,8 @@ test('every public path is preserved and only reviewed runtime bundles change by
     .replace('<h3 id="capability-explorer-title">Sepuluh kemampuan.<br>Satu ruang kerja.</h3></div>', '$&<p>3 ke kanan · 3 turun<br>3 ke kanan · 1 turun.</p>')
     // PageSpeed plan approved by Gaffer on 2026-11-21; each line below removes exactly one approved homepage edit.
     .replace(siteFontsBlock, '')
+    // Gaffer's Build in Public verification tag (c917210, 2026-12-19).
+    .replace('    <meta name="twitter:creator" content="@drferdiiskandar">\n', '')
     .replace('<video class="product-film-video" muted playsinline loop preload="none" poster="/media/promo-vid-poster.webp">', '<video class="product-film-video" muted playsinline loop preload="metadata">')
     .replace('<video muted playsinline loop preload="none" poster="/media/sentrapedia-solusi-poster.webp" aria-label=', '<video muted playsinline loop preload="metadata" aria-label=')
     .replace('<script id="jquery-core-js" src="assets/vendor/jquery.min.js?ver=3.7.1" defer>', '<script id="jquery-core-js" src="assets/vendor/jquery.min.js?ver=3.7.1">')
