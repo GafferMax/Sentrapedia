@@ -64,6 +64,8 @@ jobs:
       - run: pipx run ruff==0.17.1 check aadi
       - run: npm run typecheck
       - run: npm run test:all
+      # Reads the Git index, so it is not part of test:all: the contract's test command also runs on a copy without .git.
+      - run: npm run test:repo
       - run: npm run site:verify
       - run: npm run site:docs
       - run: npm run build

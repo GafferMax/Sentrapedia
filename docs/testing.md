@@ -19,7 +19,8 @@ Tests import application code from `../src/`. `tests/theoracle-aadi.test.ts` rea
 | Layer | Runner and command | Files | Environment |
 | --- | --- | --- | --- |
 | App tests | Vitest 5 (`vitest run`, the first half of `npm test`) | 43 `*.test.ts[x]` files in `tests/` and 17 in `tests/ui/` | Node by default; jsdom where a file starts with the `@vitest-environment` docblock (all of `tests/ui/`, plus a few others) |
-| System tests | `node --test`, `npm run test:system` | Nine `tests/*.node-test.mjs` files, named one by one in `package.json` | Plain Node; some build temporary capsules, local HTTP stubs or temporary git repositories |
+| System tests | `node --test`, `npm run test:system` | Eight `tests/*.node-test.mjs` files, named one by one in `package.json` | Plain Node; some build temporary capsules, local HTTP stubs or temporary git repositories |
+| Repository tests | `node --test`, `npm run test:repo` | `tests/lfs-media.node-test.mjs` | Needs the Git checkout: it reads the index. Not part of `test:all`, because the contract's test command also runs on an extracted copy without `.git`; CI runs it right after `test:all` |
 | Site tests | `npm --prefix apps/site test` (second half of `npm test`): builds the site, then `node --test` in `apps/site` | 8 files in `apps/site/tests/`, 13 `*.test.mjs` files in `apps/site/scripts/` | Built-in Node modules only |
 | Engine tests | `npm run test:aadi` runs `scripts/test-aadi.mjs`, which starts the venv Python on `aadi/test.py`, which runs pytest on `aadi/service/tests` | 9 files | Python 3.11 venv in `.runtime/aadi/venv`, model client always a fake |
 | Static gates | `lint`, `typecheck`, ruff, `npm audit`, `deploy:dry-run`, `site:verify`, `site:docs` | not test files | see VERIFICATION (private, not in the public repository) |
@@ -125,7 +126,7 @@ Prerequisites: `lfs-media` and `export-split` need `git`; `scripts.node-test` ne
 
 ## Reproducing CI locally
 
-`.github/workflows/ci.yml` job `check`, in order, on Ubuntu with Node 24 and Python 3.11: pull LFS objects and fail on any pointer; `node scripts/secret-scan.mjs`; `npm ci`; `npm audit --omit=dev --audit-level=high`; `npm run lint`; `pipx run ruff==0.17.1 check aadi`; `npm run typecheck`; `npm run test:all`; `npm run site:verify`; `npm run site:docs`; `npm run build`; `npm run deploy:dry-run`. Job `docker` builds the image with the publishable key as a build argument and uses no model. Real secrets and registry publishing are out of reach locally by design.
+`.github/workflows/ci.yml` job `check`, in order, on Ubuntu with Node 24 and Python 3.11: pull LFS objects and fail on any pointer; `node scripts/secret-scan.mjs`; `npm ci`; `npm audit --omit=dev --audit-level=high`; `npm run lint`; `pipx run ruff==0.17.1 check aadi`; `npm run typecheck`; `npm run test:all`; `npm run test:repo`; `npm run site:verify`; `npm run site:docs`; `npm run build`; `npm run deploy:dry-run`. Job `docker` builds the image with the publishable key as a build argument and uses no model. Real secrets and registry publishing are out of reach locally by design.
 
 ## Not verified
 

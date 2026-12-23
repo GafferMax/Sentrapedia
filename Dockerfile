@@ -40,7 +40,7 @@ ENV PORT=3000
 # Keep the host-published port on loopback even with Clerk; only the server's HTTPS reverse proxy may reach it.
 #   docker run -p 127.0.0.1:3000:3000 --env-file /protected/beta.env <image>
 ENV HOSTNAME=0.0.0.0
-# The private data folder, mounted read-only by the server:  docker run -v /opt/sentrapedia/data:/data:ro ...
+# The private data folder, mounted read-only by the server:  docker run -v /srv/sentrapedia/data:/data:ro ...
 # Without it the app answers "belum terpasang" and runs no analysis.
 ENV SENTRAPEDIA_DATA_DIR=/data
 # Stable first: model (changes with package-lock), node_modules and the AADI venv (with the locks), then the app.

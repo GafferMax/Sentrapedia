@@ -511,6 +511,7 @@ The diagram states **required future controls**, not completed certifications or
 | <small>System tests</small> | <small>`npm run test:system`</small> | <small>Node lifecycle and policy checks</small> |
 | <small>AADI tests</small> | <small>`npm run test:aadi`</small> | <small>Mocked Python service tests</small> |
 | <small>All tests</small> | <small>`npm run test:all`</small> | <small>Application, supervisor, Python</small> |
+| <small>Repository tests</small> | <small>`npm run test:repo`</small> | <small>Git LFS pointers in the index; needs the Git checkout</small> |
 | <small>Build / dry run</small> | <small>`npm run build` · `npm run deploy:dry-run`</small> | <small>Standalone assets, trace and boundary checks</small> |
 | <small>Extraction</small> | <small>Dated standalone evidence (private, not in the public repository)</small> | <small>Historic isolated install, build, local smoke</small> |
 
