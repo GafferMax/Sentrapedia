@@ -473,19 +473,47 @@ export function gateEvidence(...groundings: unknown[]): TheOracleGroundingBundle
 
 /** The passages of the diagnosis's own catalogue entry (`entry`, all of them) that verify a drafted dose the searches found no
  *  evidence for (Gaffer, 2026-12-19). The dose is decided on the whole entry, so a passage that ties a count to a body weight
- *  still withholds it; one passage per drug is kept where one is enough, within the size of a stored bundle. */
+ *  still withholds it. The final gate reads only the searches and the passages kept here, so a passage is kept only while those
+ *  verify nothing the whole entry withholds: the passage that doses one drug may state another drug's count plainly (review,
+ *  2026-12-23). One passage per drug is kept where one is enough, within the size of a stored bundle. Where a drug's passages
+ *  all state such a count, the first is kept together with the entry's passages that withhold that count again, so the drug
+ *  keeps the dose the whole entry verifies. */
 export function catalogueGrounding(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, entry: TheOracleGroundingBundle, diagnosis: { icd10: string; label: string }): TheOracleGroundingBundle | undefined {
   const found = bundle?.evidence ?? [];
   const missed = entry.evidence.filter(e => !found.some(f => f.evidenceId === e.evidenceId));
   const gate = (extra: typeof missed) => gateTherapy(therapy, { ...entry, evidence: [...found, ...extra] }, diagnosis).report.drugs;
   const before = gate([]);
+  const whole = gate(missed);
   const picked = new Set<string>();
-  gate(missed).forEach((drug, i) => {
+  // What the final gate will say of these passages, and the drugs it verifies although neither the searches nor the whole entry do.
+  const final = (ids: Set<string>) => gate(missed.filter(e => ids.has(e.evidenceId)));
+  const undue = (drugs: GateDrug[]) => drugs.flatMap((d, j) => d.status === "verified" && before[j].status !== "verified" && whole[j].status !== "verified" ? [j] : []);
+  // Adds, one at a time, a passage of the entry that names an unduly verified drug and withholds its dose again.
+  const withheld = (start: Set<string>, i: number): Set<string> | undefined => {
+    let all = start;
+    for (;;) {
+      const drugs = final(all);
+      if (drugs[i].status !== "verified") return undefined;
+      const [victim] = undue(drugs);
+      if (victim === undefined) return all;
+      const next = all.size < MAX_GROUNDING_EVIDENCE && missed.find(e => !all.has(e.evidenceId) && whole[victim].evidenceIds.includes(e.evidenceId) && final(new Set([...all, e.evidenceId]))[victim].status !== "verified");
+      if (!next) return undefined;
+      all = new Set([...all, next.evidenceId]);
+    }
+  };
+  whole.forEach((drug, i) => {
     if (before[i].status === "verified" || drug.status !== "verified") return;
     const needed = missed.filter(e => drug.evidenceIds.includes(e.evidenceId));
-    const alone = needed.find(e => gate([e])[i].status === "verified");
-    const all = new Set([...picked, ...(alone ? [alone] : needed).map(e => e.evidenceId)]);
-    if (all.size <= MAX_GROUNDING_EVIDENCE) all.forEach(id => picked.add(id));
+    let choice: Set<string> | undefined, mend: Set<string> | undefined;
+    for (const set of [...needed.map(e => [e]), needed]) {
+      const all = new Set([...picked, ...set.map(e => e.evidenceId)]);
+      if (all.size > MAX_GROUNDING_EVIDENCE) continue;
+      const drugs = final(all);
+      if (drugs[i].status !== "verified") continue;
+      if (!undue(drugs).length) { choice = all; break; }
+      mend ??= all;
+    }
+    (choice ?? (mend && withheld(mend, i)))?.forEach(id => picked.add(id));
   });
   return picked.size ? { ...entry, evidence: missed.filter(e => picked.has(e.evidenceId)).map((e, i) => ({ ...e, retrievalRank: i + 1 })) } : undefined;
 }
