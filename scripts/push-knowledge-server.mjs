@@ -4,7 +4,7 @@
 // The server address comes only from the environment. Sends the files the server reads at run time, nothing else
 // (not the SSOT or the guideline library), checks them against the manifest first, and checks them again on the
 // server after the copy. Data folder: SENTRAPEDIA_DATA_DIR, else this capsule. Target: SENTRAPEDIA_SERVER_DATA_DIR,
-// else /opt/sentrapedia/data. Needs ssh and rsync on this machine.
+// else /srv/sentrapedia/data. Needs ssh and rsync on this machine.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ const sha256 = file => new Promise((done, reject) => { const hash = createHash("
 if (!process.argv.includes("--yes")) fail("this writes to the beta server; re-run with --yes once Gaffer has approved it.");
 const server = process.env.SENTRAPEDIA_SERVER?.trim();
 if (!server || !/^[\w.-]+@[\w.-]+$|^[\w.-]+$/.test(server)) fail("set SENTRAPEDIA_SERVER to the SSH target (user@host or a Host alias from ~/.ssh/config).");
-const target = process.env.SENTRAPEDIA_SERVER_DATA_DIR?.trim() || "/opt/sentrapedia/data";
+const target = process.env.SENTRAPEDIA_SERVER_DATA_DIR?.trim() || "/srv/sentrapedia/data";
 if (!/^\/[\w./-]+$/.test(target)) fail("SENTRAPEDIA_SERVER_DATA_DIR must be an absolute path of letters, digits, '.', '_', '-' and '/'.");
 const data = resolve(process.env.SENTRAPEDIA_DATA_DIR?.trim() || process.cwd());
 

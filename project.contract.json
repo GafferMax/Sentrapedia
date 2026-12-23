@@ -64,7 +64,7 @@
       "args": [
         "scripts/npm.mjs",
         "run",
-        "start"
+        "start:local"
       ]
     },
     "deployDryRun": {
