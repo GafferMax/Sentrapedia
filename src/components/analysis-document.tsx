@@ -112,7 +112,7 @@ export function AnalysisDocument({ message, citePrefix }: { message: Message; ci
       <h4>Usulan terapi</h4>
       {therapy?.removed ? <p className="analysis-note">Terapi tidak ditampilkan: {therapy.removed}</p> : therapy?.lines.length ? <>
         <p>Untuk {therapy.forDiagnosis}:</p>
-        <ul className="analysis-regimen">{therapy.lines.map((line, index) => <li key={index} data-gate={line.status}>{line.text}{line.status !== "verified" && <span className="analysis-gate-tag">{therapyCheckTitle}</span>}</li>)}</ul>
+        <ul className="analysis-regimen">{therapy.lines.map((line, index) => <li key={index} data-gate={line.status}>{line.text}{line.status !== "verified" && <span className="analysis-gate-tag">{therapyCheckTitle}</span>}{line.warning && <p className="analysis-drug-warning"><strong>Peringatan:</strong> {line.warning}</p>}</li>)}</ul>
       </> : <p>Belum ada usulan terapi dari AADI untuk kasus ini.</p>}
     </Section>
     <Section number="08" title="Telaah Obat dan Keamanan Terapi">

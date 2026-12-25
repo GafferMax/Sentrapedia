@@ -2,6 +2,7 @@ import { readAadiSource, readStoredCase } from "./stored-source";
 import type { AadiResult } from "./contract";
 import type { CaseState } from "./types";
 import type { Message } from "../workspace";
+import { drugWarning } from "../drug-warnings";
 import { aadiDraft, aadiFocus, caseHistory, differentialStatus, dispositionText, earlierTheOracleCitations, educationLines, regimenLine, theOracleCitations, theOracleReferenceItems, vitalLabels, type AadiFocus, type TheOracleReferenceItem } from "./presentation";
 import { applyTherapyGate, gateEvidence, shownEntries, unstrength, validGate, type EvidenceGateReport, type GateStatus } from "../theoracle-evidence-gate";
 
@@ -11,7 +12,7 @@ export interface AnalysisView {
   discussion: { facts: string[]; missing: string[]; note?: string };
   tiers: { key: "likely" | "alternatives" | "cannotMiss"; title: "Kemungkinan utama" | "Alternatif" | "Jangan terlewat"; items: { label: string; icd10: string; status: string; supporting: string[]; opposing: string[] }[] }[];
   nextSteps: { kind: "question" | "exam" | "test"; item: string; reason: string; indication?: string }[];
-  therapy?: { forDiagnosis: string; lines: { text: string; status: GateStatus }[]; interactions: string[]; contraindications: string[]; disposition?: string; removed?: string };
+  therapy?: { forDiagnosis: string; lines: { text: string; status: GateStatus; warning?: string }[]; interactions: string[]; contraindications: string[]; disposition?: string; removed?: string };
   education: string[];
   citations: TheOracleReferenceItem[];
 }
@@ -27,9 +28,10 @@ export function analysisView(message: Pick<Message, "sourceText" | "content" | "
   const focus = message.mode ? aadiFocus(message.mode) : undefined;
   const storedGate = validGate(source.evidenceGate) ? source.evidenceGate : undefined;
   const traceId = typeof source.traceId === "string" ? source.traceId : "", createdAt = typeof source.createdAt === "string" ? source.createdAt : "";
-  // Without its original text an answer counts as unedited when it reads as the current or the earlier dose check list writes it.
+  // Without its original text an answer counts as unedited when it reads as the current text, or as the text before the drug warnings
+  // with the current or the earlier dose check list.
   const cited = [source.grounding, source.therapyGrounding, storedGate, source.catalogueGrounding] as const;
-  const written = () => { const draft = aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate); return [draft + theOracleCitations(...cited, stored.result.therapy?.regimen), draft + earlierTheOracleCitations(...cited)]; };
+  const written = () => { const draft = (warnings: boolean) => aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate, warnings); const current = theOracleCitations(...cited, stored.result.therapy?.regimen); return [draft(true) + current, draft(false) + current, draft(false) + earlierTheOracleCitations(...cited)]; };
   if (!(message.originalContent === undefined ? written() : [message.originalContent]).includes(message.content)) return null;
   const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding, source.catalogueGrounding), storedGate);
   return {
@@ -46,6 +48,8 @@ export function analysisView(message: Pick<Message, "sourceText" | "content" | "
   };
 }
 
+const warned = (row: Parameters<typeof drugWarning>[0]) => { const warning = drugWarning(row); return warning ? { warning } : {}; };
+
 function therapyView(result: AadiResult, gate: EvidenceGateReport | undefined): Pick<AnalysisView, "therapy"> {
   const disposition = dispositionText(result);
   if (gate?.therapyRemoved) return { therapy: { forDiagnosis: `${gate.forDiagnosis.label} (${gate.forDiagnosis.icd10})`, lines: [], interactions: [], contraindications: [], ...(disposition ? { disposition } : {}), removed: gate.reason } };
@@ -55,8 +59,8 @@ function therapyView(result: AadiResult, gate: EvidenceGateReport | undefined): 
   // dose check; a drug it removed outright is not listed at all. Without a report (a legacy answer) every line is
   // marked unverified rather than trusted.
   const lines = gate
-    ? shownEntries(gate.drugs, therapy.regimen).flatMap(({ entry, row, status }) => status === "removed" ? [] : { text: row ? regimenLine(status === "verified" ? row : { ...row, dose: "" }) : `${unstrength(entry.drug)}, dosis: cek pedoman`, status })
-    : therapy.regimen.map((r) => ({ text: regimenLine(r), status: "doseRemoved" as const }));
+    ? shownEntries(gate.drugs, therapy.regimen).flatMap(({ entry, row, status }) => status === "removed" ? [] : { text: row ? regimenLine(status === "verified" ? row : { ...row, dose: "" }) : `${unstrength(entry.drug)}, dosis: cek pedoman`, status, ...warned({ drug: entry.drug, dose: entry.dose, route: row?.route ?? "" }) })
+    : therapy.regimen.map((r) => ({ text: regimenLine(r), status: "doseRemoved" as const, ...warned(r) }));
   return { therapy: {
     forDiagnosis: `${therapy.forDiagnosis.label} (${therapy.forDiagnosis.icd10})`,
     lines, interactions: therapy.interactions, contraindications: therapy.contraindications,
