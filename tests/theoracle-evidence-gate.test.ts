@@ -680,6 +680,13 @@ describe("tablet-count doses", () => {
     expect(without.gate?.drugs.map(d => d.status)).toEqual(["doseRemoved"]);
     expect(without.result.therapy?.regimen[0]).toMatchObject({ drug: "dihidroartemisinin + piperakuin", dose: "" });
   });
+  it("keeps each weight band's own verdict when one tablet drug is written twice", () => {
+    const regimen = [tablets(dhp, "1x3tablet"), tablets(dhp, "1x4tablet")];
+    const result: AadiResult = { contractVersion: "1", status: "ok", differential: { likely: [{ icd10: "B50.9", label: malaria.label, confidenceTier: "high" }], alternatives: [], cannotMiss: [] }, evidence: [], missingInformation: [], nextBestActions: [], disposition: null, unfilled: [], meta: { version: "test", model: "test", costUsd: 0 }, therapy: malariaTherapy(regimen) };
+    const first = applyTherapyGate(result, bundle(idi));
+    expect(first.gate?.drugs.map(d => [d.dose, d.status])).toEqual([["1x3tablet", "doseRemoved"], ["1x4tablet", "verified"]]);
+    expect(applyTherapyGate(first.result, bundle(idi), first.gate)).toEqual(first);
+  });
   it("leaves a strength dose to the strength rule", () => expect(status([tablets("primakuin", "1x45mg")], idi, fornas)).toEqual(["doseRemoved"]));
 });
 
@@ -734,5 +741,70 @@ describe.skipIf(!withCatalog)("SSOT entries dose only their own disease", () => 
   it("does not verify from another disease's entry", () => expect(status("Rinitis Alergika", "ssot")).toBe("doseRemoved"));
   it("verifies from the diagnosis's own entry, a guideline topic and a PDF", () => {
     expect([status("Alergi Makanan", "ssot"), status("Nyeri", "ssot"), status("Rinitis Alergika", "theoracle-anythingllm-export")]).toEqual(["verified", "verified", "verified"]);
+  });
+});
+
+describe("a drug written twice keeps each row's own verdict", () => {
+  const row = (drug: string, dose: string, note: string) => ({ drug, dose, route: "PO", duration: "5 hari", note });
+  const adult = row("Parasetamol", "3x500mg", "dewasa"), child = row("Parasetamol", "3x900mg", "anak");
+  const answer = (regimen: AadiTherapy["regimen"]): AadiResult => ({ contractVersion: "1", status: "ok", differential: { likely: [{ ...pneumonia, confidenceTier: "high" }], alternatives: [], cannotMiss: [] }, evidence: [], missingInformation: [], nextBestActions: [], disposition: null, unfilled: [], meta: { version: "test", model: "test", costUsd: 0 }, therapy: therapy(regimen) });
+  const evidence = bundle("Pneumonia: Parasetamol 3 x 500 mg.");
+  // The server, the browser and two views, each on the previous run's output.
+  const runs = (regimen: AadiTherapy["regimen"], passages = evidence) => { const all = [applyTherapyGate(answer(regimen), passages)]; for (let i = 0; i < 3; i++) { const last = all[all.length - 1]; all.push(applyTherapyGate(last.result, passages, last.gate)); } return all; };
+  const doses = (run: ReturnType<typeof applyTherapyGate>) => run.result.therapy?.regimen.map(r => [r.note, r.dose]);
+  const verdicts = (run: ReturnType<typeof applyTherapyGate>) => run.gate?.drugs.map(d => [d.dose, d.status]);
+
+  it.each([["the verified row first", [adult, child]], ["the removed row first", [child, adult]]])("gives the same answer on every run, %s", (_, regimen) => {
+    const [first, ...later] = runs(regimen);
+    expect(doses(first)).toEqual(regimen.map(r => [r.note, r === adult ? "3x500mg" : ""]));
+    expect(verdicts(first)).toEqual(regimen.map(r => [r.dose, r === adult ? "verified" : "doseRemoved"]));
+    for (const run of later) expect(run).toEqual(first);
+  });
+  it("pairs rows whose names differ only in capitals", () => {
+    const [first, ...later] = runs([{ ...child, drug: "parasetamol" }, adult]);
+    expect(verdicts(first)).toEqual([["3x900mg", "doseRemoved"], ["3x500mg", "verified"]]);
+    for (const run of later) expect(run).toEqual(first);
+  });
+  it("keeps both rows when the evidence carries both doses", () => {
+    const [first, ...later] = runs([adult, child], bundle("Pneumonia: Parasetamol 3 x 500 mg.", "Pneumonia: Parasetamol 3 x 900 mg."));
+    expect(verdicts(first)).toEqual([["3x500mg", "verified"], ["3x900mg", "verified"]]);
+    for (const run of later) expect(run).toEqual(first);
+  });
+  it("skips a removed drug between the two rows", () => {
+    const [first, ...later] = runs([child, row("Siprofloksasin", "2x500mg", ""), adult]);
+    expect(verdicts(first)).toEqual([["3x900mg", "doseRemoved"], ["2x500mg", "removed"], ["3x500mg", "verified"]]);
+    for (const run of later) expect(run).toEqual(first);
+  });
+  it("puts right a report an earlier version stored with the two verdicts swapped", () => {
+    const [first] = runs([adult, child]);
+    const swapped = { ...first.gate!, drugs: first.gate!.drugs.map(d => ({ ...d, status: d.status === "verified" ? "doseRemoved" as const : "verified" as const })) };
+    expect(applyTherapyGate(first.result, evidence, swapped)).toEqual(first);
+  });
+  it("withholds both doses when the evidence no longer carries either", () => {
+    const [first] = runs([adult, child]);
+    const later = applyTherapyGate(first.result, bundle("Pneumonia: Parasetamol 3 x 250 mg."), first.gate);
+    expect(doses(later)).toEqual([["dewasa", ""], ["anak", ""]]);
+    expect(verdicts(later)).toEqual([["3x500mg", "doseRemoved"], ["3x900mg", "doseRemoved"]]);
+  });
+  const tablets = bundle("Pneumonia: tiap tablet mengandung 40 mg dihidroartemisinin dan 320 mg piperakuin.", "Pneumonia: dihidroartemisinin + piperakuin 4 tablet sekali sehari.");
+  const tight = "dihidroartemisinin+piperakuin", spaced = "dihidroartemisinin + piperakuin";
+  it.each([["both tight, the verified row first", [row(tight, "1x4 tablet", "dewasa"), row(tight, "1x1 tablet", "anak")]], ["both tight, the removed row first", [row(tight, "1x1 tablet", "anak"), row(tight, "1x4 tablet", "dewasa")]],
+    ["tight then spaced", [row(tight, "1x4 tablet", "dewasa"), row(spaced, "1x1 tablet", "anak")]], ["spaced then tight", [row(spaced, "1x1 tablet", "anak"), row(tight, "1x4 tablet", "dewasa")]]])("pairs a combination however its plus sign is spaced, %s", (_, regimen) => {
+    const [first, ...later] = runs(regimen, tablets);
+    expect(doses(first)).toEqual(regimen.map(r => [r.note, r.note === "dewasa" ? "4 tablet sekali sehari" : ""]));
+    expect(verdicts(first)).toEqual(regimen.map(r => [r.dose, r.note === "dewasa" ? "verified" : "doseRemoved"]));
+    for (const run of later) expect(run).toEqual(first);
+  });
+  it("does not leave an entry verified when the regimen has no row for it", () => {
+    const [first] = runs([adult]);
+    const report = { ...first.gate!, drugs: [...first.gate!.drugs, { drug: "Ibuprofen 400 mg", dose: "3x400mg", status: "verified" as const, evidenceIds: ["E1"] }] };
+    expect(verdicts(applyTherapyGate(first.result, evidence, report))).toEqual([["3x500mg", "verified"], ["3x400mg", "doseRemoved"]]);
+  });
+  it("gives no row's verdict to another once changed evidence has removed one of them", () => {
+    const [first] = runs([row("Parasetamol 900 miligram", "3x900mg", "anak"), adult], bundle("Pneumonia: Parasetamol 3 x 900 miligram.", "Pneumonia: Parasetamol 3 x 500 mg."));
+    const second = applyTherapyGate(first.result, evidence, first.gate);
+    expect(doses(second)).toEqual([["dewasa", "3x500mg"]]);
+    const third = applyTherapyGate(second.result, evidence, second.gate);
+    expect(verdicts(third)?.[0]).toEqual(["3x900mg", "doseRemoved"]);
   });
 });

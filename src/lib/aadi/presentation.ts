@@ -1,13 +1,13 @@
 import { parseStoredSource, readAadiSource, readStoredCase } from "./stored-source";
-import { validPipeline, type AadiResult, type AadiAnalysis } from "./contract";
+import { validPipeline, type AadiResult, type AadiAnalysis, type AadiTherapy } from "./contract";
 import type { CaseState } from "./types";
 import { addCatalogueRecords, catalogueMeta, theOracleSource, validDisease } from "../theoracle";
 import { newId, type Message } from "../workspace";
 import type { ModeId } from "../drafts";
 import { freshReview, type ReviewItem } from "../workflow";
 import { validTheOracleGrounding, type TheOracleGroundingBundle } from "../theoracle-grounding-types";
-import { applyTherapyGate, gateEvidence, unstrength, validGate, type GateStatus } from "../theoracle-evidence-gate";
-import { aadiDraft, aadiFocus, capital, reportTitle, therapyCheckTitle } from "./report-format";
+import { applyTherapyGate, gateEvidence, doseAmount, shownEntries, unstrength, validGate, type GateDrug, type GateStatus } from "../theoracle-evidence-gate";
+import { aadiDraft, aadiFocus, capital, regimenLine, reportTitle, therapyCheckTitle } from "./report-format";
 
 export { caseHistory, doctorSummary, pcareCopies, referralPrompt, summaryCopies, type PcareCopy } from "./clipboard-format";
 export {
@@ -20,14 +20,42 @@ export {
 const gateLine: Record<GateStatus, string> = { verified: "dosis terverifikasi", doseRemoved: "dosis tidak ditemukan di Oracle, cek pedoman", removed: "tidak ditampilkan, indikasi tidak terverifikasi di Oracle" };
 const passages = (bundle: TheOracleGroundingBundle) => bundle.evidence.map(item => `- ${item.source.title} [${item.evidenceId}] · kemiripan ${item.similarity}\n  ${item.text}`).join("\n\n");
 
-export function theOracleCitations(grounding: unknown, therapyGrounding?: unknown, gate?: unknown, catalogueGrounding?: unknown): string {
+type CheckedDrug = { name: string; status: GateStatus; evidenceIds: string[] };
+const sameText = (a: string, b: string) => a.replace(/\s+/g, "").toLowerCase() === b.replace(/\s+/g, "").toLowerCase();
+// The row's name and amount, without the frequency, route, duration and note, which the gate does not check for every drug.
+const rowAmount = (row: AadiTherapy["regimen"][number]) => { const amount = doseAmount(row.dose); return amount ? regimenLine({ drug: row.drug, dose: amount.replace(/(\d)\s*([a-zµμ%])/gi, "$1 $2"), route: "", duration: "", note: "" }) : row.drug; };
+// A verified line names the drug as its therapy row shows it. The drafted name stands only where it differs from the row's in spacing or in
+// leaving the strength out: the gate verifies what the row shows, not a strength ("999 mg" for 40 mg) or component only the draft carried.
+// A drug listed twice gets its amount too, so the reader sees which row was verified, and the whole row only where two verified rows share
+// that amount; its withheld rows stay generic.
+const checkedDrugs = (drugs: GateDrug[], regimen: AadiTherapy["regimen"]): CheckedDrug[] => {
+  const amounts = shownEntries(drugs, regimen).map(e => ({ ...e, amount: e.status === "verified" && e.row ? rowAmount(e.row) : "" }));
+  return amounts.map(({ entry, row, status, repeated, amount }) => {
+    const name = status !== "verified" || !row ? unstrength(entry.drug)
+      : repeated ? amounts.filter(other => sameText(other.amount, amount)).length > 1 ? regimenLine(row) : amount
+      : [row.drug, unstrength(row.drug)].some(shown => sameText(entry.drug, shown)) ? entry.drug : row.drug;
+    return { name, status, evidenceIds: entry.evidenceIds };
+  });
+};
+
+/** The guideline passages and the dose check list. `regimen` is the gated one the therapy section shows; without it no drug is listed as verified. */
+export function theOracleCitations(grounding: unknown, therapyGrounding?: unknown, gate?: unknown, catalogueGrounding?: unknown, regimen: AadiTherapy["regimen"] = []): string {
+  return citations(grounding, therapyGrounding, gate, catalogueGrounding, drugs => checkedDrugs(drugs, regimen));
+}
+
+/** The same text as written before 2026-12-25, when a verified line carried the drafted name. Only to recognise a saved answer that nobody edited; never shown. */
+export function earlierTheOracleCitations(grounding: unknown, therapyGrounding?: unknown, gate?: unknown, catalogueGrounding?: unknown): string {
+  return citations(grounding, therapyGrounding, gate, catalogueGrounding, drugs => drugs.map(d => ({ name: d.status === "verified" ? d.drug : unstrength(d.drug), status: d.status, evidenceIds: d.evidenceIds })));
+}
+
+function citations(grounding: unknown, therapyGrounding: unknown, gate: unknown, catalogueGrounding: unknown, checked: (drugs: GateDrug[]) => CheckedDrug[]): string {
   if (!validTheOracleGrounding(grounding)) return "";
   const therapy = validTheOracleGrounding(therapyGrounding) ? "\n\nReferensi terapi (dicari memakai diagnosis):\n\n" + passages(therapyGrounding) : "";
   const doses = validTheOracleGrounding(catalogueGrounding) ? "\n\nReferensi dosis (dari katalog diagnosis kerja):\n\n" + passages(catalogueGrounding) : "";
   // A verified dose names the guideline it matched; the evidence IDs stay in the stored source.
   const evidence = [grounding, therapyGrounding, catalogueGrounding].filter(validTheOracleGrounding).flatMap(bundle => bundle.evidence);
   const sources = (ids: string[]) => [...new Set(evidence.filter(item => ids.includes(item.evidenceId)).map(item => readableSource(item.source.title)))].join(", ");
-  const verification = validGate(gate) ? `\n\n### ${therapyCheckTitle}\n\n` + [gate.reason, ...gate.drugs.map(d => `- ${capital(d.status === "verified" ? d.drug : unstrength(d.drug))}: ${gateLine[d.status]}${d.status === "verified" && sources(d.evidenceIds) ? ` (${sources(d.evidenceIds)})` : ""}`)].filter(Boolean).join("\n") : "";
+  const verification = validGate(gate) ? `\n\n### ${therapyCheckTitle}\n\n` + [gate.reason, ...checked(gate.drugs).map(d => `- ${capital(d.name)}: ${gateLine[d.status]}${d.status === "verified" && sources(d.evidenceIds) ? ` (${sources(d.evidenceIds)})` : ""}`)].filter(Boolean).join("\n") : "";
   // Appended to part 9, which always comes last and ends after the marker, so both sit in its
   // "Referensi dan jejak analisis" fold rather than in parts of their own (Gaffer, 2026-10-20).
   return `\n\n### ${theOracleReferencesTitle}\n\nReferensi yang dipilih sebelum analisis:\n\n` + passages(grounding) + therapy + doses + verification;
@@ -121,11 +149,11 @@ function deriveContent(message: ContentSource): string {
     // Saved therapy is gated again with the current gate against its stored bundle, as the gateway does: a draft saved before
     // the gate holds the model's doses unchecked, and an earlier gate may have verified a dose a later one rejects.
     const { result, gate } = applyTherapyGate(analysis.result, gateEvidence(therapyGrounding, grounding, catalogueGrounding), stored);
-    return aadiDraft(result, source.traceId, source.createdAt, analysis.data, message.mode ? aadiFocus(message.mode) : undefined, gate) + theOracleCitations(grounding, therapyGrounding, gate, catalogueGrounding);
+    return aadiDraft(result, source.traceId, source.createdAt, analysis.data, message.mode ? aadiFocus(message.mode) : undefined, gate) + theOracleCitations(grounding, therapyGrounding, gate, catalogueGrounding, result.therapy?.regimen);
   } catch { return message.content; }
 }
 
 export function aadiMessage(analysis: AadiAnalysis, reviewDefaults?: ReviewItem[], mode: ModeId = "ddx"): Message {
-  const content = aadiDraft(analysis.result, analysis.traceId, analysis.createdAt, analysis.case, aadiFocus(mode), analysis.evidenceGate) + theOracleCitations(analysis.grounding, analysis.therapyGrounding, analysis.evidenceGate, analysis.catalogueGrounding);
+  const content = aadiDraft(analysis.result, analysis.traceId, analysis.createdAt, analysis.case, aadiFocus(mode), analysis.evidenceGate) + theOracleCitations(analysis.grounding, analysis.therapyGrounding, analysis.evidenceGate, analysis.catalogueGrounding, analysis.result.therapy?.regimen);
   return { id: newId(), role: "assistant", mode, content, originalContent: content, createdAt: analysis.createdAt, reviewStatus: "draft", reviewItems: freshReview(reviewDefaults), sourceText: JSON.stringify({ kind: "AADI", contractVersion: "1", ...analysis, theOracleSource: { ...theOracleSource, version: catalogueMeta()?.version, declaredCategories: catalogueMeta()?.declaredCategories }, review: "belum ditinjau" }) };
 }

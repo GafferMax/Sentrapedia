@@ -2,8 +2,8 @@ import { readAadiSource, readStoredCase } from "./stored-source";
 import type { AadiResult } from "./contract";
 import type { CaseState } from "./types";
 import type { Message } from "../workspace";
-import { aadiDraft, aadiFocus, caseHistory, differentialStatus, dispositionText, educationLines, regimenLine, theOracleCitations, theOracleReferenceItems, vitalLabels, type AadiFocus, type TheOracleReferenceItem } from "./presentation";
-import { applyTherapyGate, gateEvidence, unstrength, validGate, type EvidenceGateReport, type GateStatus } from "../theoracle-evidence-gate";
+import { aadiDraft, aadiFocus, caseHistory, differentialStatus, dispositionText, earlierTheOracleCitations, educationLines, regimenLine, theOracleCitations, theOracleReferenceItems, vitalLabels, type AadiFocus, type TheOracleReferenceItem } from "./presentation";
+import { applyTherapyGate, gateEvidence, shownEntries, unstrength, validGate, type EvidenceGateReport, type GateStatus } from "../theoracle-evidence-gate";
 
 /** The stored engine result in Glass's differential shape; a view, never a second source of truth. */
 export interface AnalysisView {
@@ -27,8 +27,10 @@ export function analysisView(message: Pick<Message, "sourceText" | "content" | "
   const focus = message.mode ? aadiFocus(message.mode) : undefined;
   const storedGate = validGate(source.evidenceGate) ? source.evidenceGate : undefined;
   const traceId = typeof source.traceId === "string" ? source.traceId : "", createdAt = typeof source.createdAt === "string" ? source.createdAt : "";
-  const original = message.originalContent ?? aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate) + theOracleCitations(source.grounding, source.therapyGrounding, storedGate, source.catalogueGrounding);
-  if (message.content !== original) return null;
+  // Without its original text an answer counts as unedited when it reads as the current or the earlier dose check list writes it.
+  const cited = [source.grounding, source.therapyGrounding, storedGate, source.catalogueGrounding] as const;
+  const written = () => { const draft = aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate); return [draft + theOracleCitations(...cited, stored.result.therapy?.regimen), draft + earlierTheOracleCitations(...cited)]; };
+  if (!(message.originalContent === undefined ? written() : [message.originalContent]).includes(message.content)) return null;
   const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding, source.catalogueGrounding), storedGate);
   return {
     ...(focus ? { focus } : {}),
@@ -49,13 +51,11 @@ function therapyView(result: AadiResult, gate: EvidenceGateReport | undefined): 
   if (gate?.therapyRemoved) return { therapy: { forDiagnosis: `${gate.forDiagnosis.label} (${gate.forDiagnosis.icd10})`, lines: [], interactions: [], contraindications: [], ...(disposition ? { disposition } : {}), removed: gate.reason } };
   const therapy = result.therapy;
   if (!therapy?.regimen.length) return disposition ? { therapy: { forDiagnosis: "", lines: [], interactions: [], contraindications: [], disposition } } : {};
-  const key = (drug: string) => unstrength(drug).toLowerCase();
-  const regimen = (drug: string) => therapy.regimen.find((r) => key(r.drug) === key(drug));
   // The gate's report is the list: a drug whose dose it removed stays on it, named without the dose and marked for the
   // dose check; a drug it removed outright is not listed at all. Without a report (a legacy answer) every line is
   // marked unverified rather than trusted.
   const lines = gate
-    ? gate.drugs.filter((d) => d.status !== "removed").map((d) => { const r = regimen(d.drug); return { text: r ? regimenLine(d.status === "verified" ? r : { ...r, dose: "" }) : `${d.drug}, dosis: cek pedoman`, status: d.status }; })
+    ? shownEntries(gate.drugs, therapy.regimen).flatMap(({ entry, row, status }) => status === "removed" ? [] : { text: row ? regimenLine(status === "verified" ? row : { ...row, dose: "" }) : `${unstrength(entry.drug)}, dosis: cek pedoman`, status })
     : therapy.regimen.map((r) => ({ text: regimenLine(r), status: "doseRemoved" as const }));
   return { therapy: {
     forDiagnosis: `${therapy.forDiagnosis.label} (${therapy.forDiagnosis.icd10})`,

@@ -70,4 +70,32 @@ describe("analysisView therapy lines follow the gate report", () => {
     expect(lines.map((l) => l.status)).toEqual(["verified"]);
     expect(lines.map((l) => l.text).join(" ")).not.toMatch(/Siprofloksasin/);
   });
+  it.each([
+    ["the removed row first", "", "doseRemoved", "parasetamol 500 mg tiga kali sehari", [/cek pedoman/, /500 mg.*dewasa/]],
+    ["both rows verified", "3x900mg", "verified", "parasetamol 500 mg tiga kali sehari; parasetamol 900 mg tiga kali sehari", [/900 mg.*anak/, /500 mg.*dewasa/]],
+  ] as const)("shows each row of a drug written twice with its own dose, %s", (_, childDose, childStatus, text, expected) => {
+    const regimen = [{ drug: "Parasetamol", dose: childDose, route: "PO", duration: "", note: "anak" }, { drug: "Parasetamol", dose: "3x500mg", route: "PO", duration: "", note: "dewasa" }];
+    const report = { forDiagnosis: { icd10: "J00", label: "Nama keluaran uji" }, therapyRemoved: false, reason: "", drugs: [{ drug: "Parasetamol", dose: "3x900mg", status: childStatus, evidenceIds: ["P001-001"] }, { drug: "Parasetamol", dose: "3x500mg", status: "verified" as const, evidenceIds: ["P001-001"] }] };
+    const lines = analysisView(aadiMessage({ ...analysisFixture, result: { ...result, therapy: { ...result.therapy!, regimen } }, therapyGrounding: bundle([["P001-001", `Nama keluaran uji: ${text}`]]), evidenceGate: report }))!.therapy!.lines;
+    expect(lines.map((l) => l.status)).toEqual([childStatus, "verified"]);
+    expected.forEach((pattern, i) => expect(lines[i].text).toMatch(pattern));
+  });
+  it("marks an entry without a regimen row for a dose check and shows no strength for it", () => {
+    const report = { forDiagnosis: { icd10: "J00", label: "Nama keluaran uji" }, therapyRemoved: false, reason: "", drugs: [{ drug: "Parasetamol", dose: "3x500mg", status: "verified" as const, evidenceIds: ["P001-001"] }, { drug: "Ibuprofen 400 mg", dose: "3x400mg", status: "verified" as const, evidenceIds: ["P001-001"] }] };
+    const lines = analysisView(aadiMessage({ ...analysisFixture, result: { ...result, therapy: { ...result.therapy!, regimen: [result.therapy!.regimen[0]] } }, evidenceGate: report }))!.therapy!.lines;
+    expect(lines.map((l) => l.status)).toEqual(["verified", "doseRemoved"]);
+    expect(lines[1].text).toBe("Ibuprofen, dosis: cek pedoman");
+  });
+  it("marks a row that shows no dose for a dose check, although its strength is in a passage", () => {
+    const regimen = [{ drug: "Parasetamol 500 mg", dose: "", route: "PO", duration: "", note: "" }];
+    const lines = analysisView(aadiMessage({ ...analysisFixture, result: { ...result, therapy: { ...result.therapy!, regimen } } }))!.therapy!.lines;
+    expect(lines).toEqual([{ text: "Parasetamol 500 mg, dosis: cek pedoman", status: "doseRemoved" }]);
+  });
+  it("shows the dose of a verified combination written without spaces round its plus sign", () => {
+    const regimen = [{ drug: "dihidroartemisinin+piperakuin", dose: "1x4 tablet", route: "PO", duration: "", note: "" }];
+    const stored = aadiMessage({ ...analysisFixture, result: { ...result, therapy: { ...result.therapy!, regimen } }, therapyGrounding: bundle([["P001-001", "Nama keluaran uji: tiap tablet mengandung 40 mg dihidroartemisinin dan 320 mg piperakuin."], ["P001-002", "Nama keluaran uji: dihidroartemisinin + piperakuin 4 tablet sekali sehari."]]) });
+    const lines = analysisView(stored)!.therapy!.lines;
+    expect(lines.map((l) => l.status)).toEqual(["verified"]);
+    expect(lines[0].text).toMatch(/4 tablet sekali sehari/);
+  });
 });
