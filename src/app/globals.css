@@ -305,6 +305,7 @@ label.button:has(input:focus-visible) { outline: 2px solid var(--workspace-focus
 .clinical-report .analysis-diagnoses > li > h5 { margin-bottom: 0; }
 .analysis-note { color: var(--color-text-secondary); }
 .analysis-regimen li[data-gate="doseRemoved"], .analysis-regimen li[data-gate="removed"] { color: var(--color-text-secondary); }
+.clinical-report .analysis-drug-warning { margin: 4px 0 0; padding-left: 10px; border-left: 3px solid var(--workspace-accent-ink); color: var(--color-text-primary); }
 .analysis-gate-tag { margin-left: 8px; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--workspace-accent-ink); }
 .guideline-citations { margin-top: 0; }
 .guideline-citations ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

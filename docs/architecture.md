@@ -34,7 +34,7 @@ Five moving parts:
 | **Cockpit** | The browser screen the clinician uses. Cases are saved in the browser itself. | `src/components/`, `src/app/` |
 | **Web server** | A Next.js server. Checks who you are, screens the input, and orchestrates a request. | `src/app/api/`, `src/lib/` |
 | **AADI** | A small Python (FastAPI) program on the same machine that talks to the AI model. | `aadi/` |
-| **TheOracle** | A local searchable library of 17,884 medical passages. Runs on the CPU, no network. | `theoracle/`, `src/lib/theoracle-*.ts` |
+| **TheOracle** | A local searchable library of 17,889 medical passages. Runs on the CPU, no network. | `theoracle/`, `src/lib/theoracle-*.ts` |
 | **Gemini** | Google's AI model, the only outside service that sees case text. Every call costs money. | called from `aadi/` |
 
 Three more things hang off the side:
@@ -114,7 +114,7 @@ There are **three similar names** and they are different things:
 
 | Folder | What it is |
 | --- | --- |
-| `theoracle/` | The search machinery: the single source of clinical facts (`ssot/`, 335 entries), the guideline-library passages (`theoracle/library/library-chunks.jsonl`, read-only source for the chunk build), the passages (`index/chunks.jsonl`, 17,884), and the embedding model (`model/`, 1.2 GB, gitignored). |
+| `theoracle/` | The search machinery: the single source of clinical facts (`ssot/`, 335 entries), the guideline-library passages (`theoracle/library/library-chunks.jsonl`, read-only source for the chunk build), the passages (`index/chunks.jsonl`, 17,889), and the embedding model (`model/`, 1.2 GB, gitignored). |
 | `oracle/` | The disease catalogue shown in the library screen (329 diseases, derived from the source of facts). Not a search index. |
 | `oracle-ii/` | A dead leftover. Two untracked scratch files. Still listed in the private-paths list. |
 

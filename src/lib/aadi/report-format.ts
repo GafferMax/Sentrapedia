@@ -3,6 +3,7 @@ import type { CaseState, DifferentialStatus } from "./types";
 import type { ModeId } from "../drafts";
 import { furtherExams, headacheWords, physicalExamText, table } from "../physical-exam";
 import { skdiLines } from "../skdi";
+import { regimenWarnings } from "../drug-warnings";
 import { catalogueIndex, catalogueRecords, recordsForCodes, referenceIncludes, theOracleSource, type Disease } from "../theoracle";
 import { unstrength, type EvidenceGateReport } from "../theoracle-evidence-gate";
 
@@ -98,7 +99,8 @@ export function regimenLine(r: AadiTherapy["regimen"][number], withNote = true):
   return `${capital(r.drug.trim())}${comma ? ", " : " "}${dose}${!oral && r.route ? `, ${r.route}` : ""}${duration}${withNote && r.dose && r.note ? ` (${r.note})` : ""}`;
 }
 
-export function aadiDraft(result: AadiResult, traceId: string, createdAt: string, caseData?: CaseState, focus?: AadiFocus, gate?: EvidenceGateReport): string {
+/** `warnings: false` writes the text as it was before 2026-12-26, without the drug warnings. Only to recognise a saved answer that nobody edited; never shown. */
+export function aadiDraft(result: AadiResult, traceId: string, createdAt: string, caseData?: CaseState, focus?: AadiFocus, gate?: EvidenceGateReport, warnings = true): string {
   // Bullets only where there are several points; a single point stays a plain line.
   const points = (items: string[], indent = "") => items.length > 1 ? items.map(item => `${indent}- ${item}`).join("\n") : items.length ? `${indent}${items[0]}` : "";
   const list = (items: string[] | undefined) => points((items ?? []).map(item => recorded(item).trimStart()));
@@ -115,8 +117,9 @@ export function aadiDraft(result: AadiResult, traceId: string, createdAt: string
   }).join("\n\n");
   const therapy = result.therapy?.regimen.length ? result.therapy : undefined;
   // The drug lines straight under the label; the diagnosis already stands in part 5 (Gaffer, 2026-10-21).
+  const warned = therapy && warnings ? regimenWarnings(therapy.regimen, gate) : [];
   const regimen = therapy && join([
-    points(therapy.regimen.map(r => regimenLine(r))),
+    points(therapy.regimen.map((r, i) => regimenLine(r) + (warned[i] ? `${therapy.regimen.length > 1 ? "\n  " : "\n\n"}**Peringatan:** ${warned[i]}` : ""))),
     field("DDI", points(therapy.interactions.map(capital))),
     field("Kontraindikasi", points(therapy.contraindications.map(capital))),
   ]);
@@ -258,7 +261,9 @@ export function aadiDraft(result: AadiResult, traceId: string, createdAt: string
     ])],
   ];
   const gateText = gate?.therapyRemoved ? `Terapi tidak ditampilkan: ${gate.reason}` : "";
-  const therapyLine = therapy && !gate?.therapyRemoved ? `${therapy.regimen.map(r => regimenLine(r, false)).join("; ")} — untuk ${named(therapy.forDiagnosis)}` : "";
+  // On the therapy line itself, so it goes along when the doctor copies the therapy.
+  const cautions = [...new Set(warned.flatMap(warning => warning ?? []))];
+  const therapyLine = therapy && !gate?.therapyRemoved ? `${therapy.regimen.map(r => regimenLine(r, false)).join("; ")} — untuk ${named(therapy.forDiagnosis)}${cautions.length ? `. Peringatan: ${cautions.join(" ")}` : ""}` : "";
   const checks = [...actionsOf("test").slice(0, 2), ...actionsOf("exam").slice(0, 2)].map(a => a.item);
   const summary: [string, string] = [doctorSummaryTitle, [
     `**Perlu disaring segera:** ${result.differential.cannotMiss.length ? `${result.differential.cannotMiss.map(named).join("; ")}. ` : ""}Status tanda bahaya: belum dinilai (bagian 2).`,
