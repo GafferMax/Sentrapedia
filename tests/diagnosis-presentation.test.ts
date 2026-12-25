@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { emptyCase, type AadiResult } from "../src/lib/aadi/contract";
 import { aadiTraceId, storedCase, pipelineTrace, doctorSummary, diagnosisContent, hasAadiSource, diagnosisSectionTitles, doctorSummaryTitle, icd10SectionTitle, aadiDraft, aadiMessage, pcareCopies, taskSuggestionsFrom, referralPrompt, referralSectionTitle, summaryCopies, reportTitle, sourceForDisplay, splitQuotes, theOracleCitations, theOracleReferenceItems, theOracleReferencesTitle } from "../src/lib/aadi/presentation";
+import { analysisView } from "../src/lib/aadi/analysis-view";
 import { documentSections, replaceSection } from "../src/lib/studio";
 import { createDraft } from "../src/lib/drafts";
 import { loadCatalogue } from "../src/lib/theoracle-catalogue";
@@ -372,21 +373,22 @@ describe("therapy verification presentation", () => {
     const draft = aadiDraft(result, "trace", "2026-10-11T00:00:00.000Z");
     expect(draft).toContain("Amoxicillin, dosis: cek pedoman selama 5 hari");
     const gate = { forDiagnosis: { icd10: "J18.9", label: "Pneumonia" }, therapyRemoved: false, reason: "", drugs: [{ drug: "Amoxicillin", dose: "3x500mg", status: "doseRemoved", evidenceIds: ["E1"] }, { drug: "Levofloxacin", dose: "1x750mg", status: "removed", evidenceIds: [] }] };
-    const citations = theOracleCitations(grounding, grounding, gate);
+    const citations = theOracleCitations(grounding, grounding, gate, undefined, result.therapy.regimen);
     expect(citations).toContain("\n\n### Cek dosis obat\n\n");
     expect(citations).not.toMatch(/^## /m);
     expect(citations).toContain("- Amoxicillin: dosis tidak ditemukan di Oracle, cek pedoman");
     expect(citations).toContain("- Levofloxacin: tidak ditampilkan, indikasi tidak terverifikasi di Oracle");
     expect(citations).toContain("Referensi terapi (dicari memakai diagnosis):");
     const strengthInName = { ...gate, drugs: [{ drug: "Parasetamol 500 mg", dose: "3x500mg", status: "doseRemoved", evidenceIds: ["E1"] }, { drug: "Amoksisilin 500 mg", dose: "3x500mg", status: "verified", evidenceIds: ["E1"] }] };
-    expect(theOracleCitations(grounding, grounding, strengthInName)).toContain("- Parasetamol: dosis tidak ditemukan");
-    expect(theOracleCitations(grounding, grounding, strengthInName)).toContain("- Amoksisilin 500 mg: dosis terverifikasi (PNPK Pneumonia)");
+    const strengthRows = [{ drug: "Parasetamol", dose: "", route: "PO", duration: "", note: "" }, { drug: "Amoksisilin 500 mg", dose: "3x500mg", route: "PO", duration: "", note: "" }];
+    expect(theOracleCitations(grounding, grounding, strengthInName, undefined, strengthRows)).toContain("- Parasetamol: dosis tidak ditemukan");
+    expect(theOracleCitations(grounding, grounding, strengthInName, undefined, strengthRows)).toContain("- Amoksisilin 500 mg: dosis terverifikasi (PNPK Pneumonia)");
   });
   it("reads the reference section back as one item per passage, diagnosis first, a shared passage once", () => {
     const first = grounding.evidence[0];
     const therapy = { ...grounding, evidence: [first, { ...first, evidenceId: "T9", source: { ...first.source, title: "fornas-2025.pdf" }, text: "Parasetamol 3 x 500 mg", retrievalRank: 2 }] };
     const gate = { forDiagnosis: { icd10: "J18.9", label: "Pneumonia" }, therapyRemoved: false, reason: "", drugs: [{ drug: "Parasetamol", dose: "3x500mg", status: "verified" as const, evidenceIds: ["T9"] }] };
-    const [head, body, rest] = splitQuotes("Jejak analisis" + theOracleCitations(grounding, therapy, gate))!;
+    const [head, body, rest] = splitQuotes("Jejak analisis" + theOracleCitations(grounding, therapy, gate, undefined, [{ drug: "Parasetamol", dose: "3x500mg", route: "PO", duration: "", note: "" }]))!;
     expect(head).toBe(`Jejak analisis\n\n### ${theOracleReferencesTitle}\n`);
     expect(rest).toBe("\n\n### Cek dosis obat\n\n- Parasetamol: dosis terverifikasi (Fornas 2025)");
     expect(splitQuotes("Jejak analisis")).toBeNull();
@@ -452,6 +454,93 @@ describe("therapy verification presentation", () => {
   it("lists a passage found by both diagnosis and therapy retrieval once", () => {
     const therapyGrounding = { ...grounding, evidence: [grounding.evidence[0], { ...grounding.evidence[0], evidenceId: "T1", retrievalRank: 2, text: "Terapi pneumonia." }] };
     expect(theOracleSourceLinks(aadiMessage({ ...analysis, grounding, therapyGrounding })).map(link => link.id)).toEqual(["E1", "T1"]);
+  });
+});
+
+describe("the dose check list names only what the therapy row shows", () => {
+  const uji = { icd10: "J18.9", label: "Pneumonia" };
+  const evidence = (...texts: string[]): TheOracleGroundingBundle => ({ version: THEORACLE_GROUNDING_CAPABILITY, corpus: { name: "TheOracle", indexSha256: "a".repeat(64), embeddingModel: { id: "onnx-community/embeddinggemma-300m-ONNX", revision: "e".repeat(40), dtype: "fp32", dims: 768 }, retrievedAt: "2026-10-11T00:00:00.000Z", reviewProvenance: "Gaffer stated session-level review provenance." }, queryDigest: "b".repeat(64), evidence: texts.map((text, i) => ({ evidenceId: `E${i + 1}`, text: `Pneumonia: ${text}`, retrievalRank: i + 1, similarity: 0.7, source: { title: "PNPK Pneumonia.md", docSource: "Kemenkes uji", origin: "oracle-ii-knowledge-base", textSha256: "c".repeat(64) } })) });
+  type Row = { drug: string; dose: string; route: string; duration: string; note: string };
+  const row = (drug: string, dose: string, note = "", duration = ""): Row => ({ drug, dose, route: "PO", duration, note });
+  const list = (regimen: Row[], ...texts: string[]) => {
+    const bundle = evidence(...texts), gated = gateTherapy({ forDiagnosis: uji, regimen, interactions: [], contraindications: [] }, bundle, uji);
+    return theOracleCitations(bundle, undefined, gated.report, undefined, gated.therapy?.regimen).split("### Cek dosis obat\n\n")[1].split("\n");
+  };
+  const tablet = ["tiap tablet mengandung 40 mg dihidroartemisinin dan 320 mg piperakuin.", "dihidroartemisinin + piperakuin 4 tablet sekali sehari."];
+  const verified = "dosis terverifikasi (PNPK Pneumonia)", withheld = "dosis tidak ditemukan di Oracle, cek pedoman";
+  it("never prints a strength that only the draft has on a verified line", () => {
+    expect(list([row("Dihidroartemisinin 999 mg + piperakuin 320 mg", "1x4tablet")], ...tablet)).toEqual([`- Dihidroartemisinin 40 mg + piperakuin 320 mg: ${verified}`]);
+    // The right numbers on the wrong components are not the verified strengths either.
+    expect(list([row("Dihidroartemisinin 320 mg + piperakuin 40 mg", "1x4tablet")], ...tablet)).toEqual([`- Dihidroartemisinin 40 mg + piperakuin 320 mg: ${verified}`]);
+  });
+  it("tells the rows of a drug written twice apart by the row the therapy shows", () => {
+    expect(list([row("Parasetamol", "3x900mg", "anak"), row("Parasetamol", "3x500mg", "dewasa")], "parasetamol 500 mg tiga kali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol 500 mg: ${verified}`]);
+    expect(list([row("Parasetamol", "3x250mg", "anak"), row("Parasetamol", "3x500mg", "dewasa")], "parasetamol 500 mg tiga kali sehari; parasetamol 250 mg tiga kali sehari")).toEqual([`- Parasetamol 250 mg: ${verified}`, `- Parasetamol 500 mg: ${verified}`]);
+    // Only rows of the same amount need the rest of the row to be told apart.
+    expect(list([row("Parasetamol", "3x500mg", "anak"), row("Parasetamol", "3x500mg", "dewasa")], "parasetamol 500 mg tiga kali sehari")).toEqual([`- Parasetamol 500 mg, diminum tiga kali sehari (anak): ${verified}`, `- Parasetamol 500 mg, diminum tiga kali sehari (dewasa): ${verified}`]);
+  });
+  it("puts no frequency, route or note the gate did not check on the verified line of a repeated drug", () => {
+    expect(list([row("Parasetamol", "3x900mg", "anak"), { ...row("Parasetamol", "8x500mg", "boleh 2 butir tiap jam"), route: "IV" }], "parasetamol 500 mg sekali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol 500 mg: ${verified}`]);
+  });
+  it.each(["500 mg tiap jam", "500 mg 8 kali sehari", "8x500mg sesudah makan", "8 x sehari 500 mg", "500mg, 8x sehari", "500 mg q1h", "500 mg x 8 hari"])("prints only the amount of a repeated drug's dose: %s", dose => {
+    expect(list([row("Parasetamol", "3x900mg", "anak"), row("Parasetamol", dose)], "parasetamol 500 mg tiga kali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol 500 mg: ${verified}`]);
+  });
+  it.each(["500 mg/jam", "500 mg per 2 jam"])("prints no amount for a repeated drug dosed as a rate the gate did not check: %s", dose => {
+    expect(list([row("Parasetamol", "3x900mg", "anak"), row("Parasetamol", dose)], "parasetamol 500 mg tiga kali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol: ${verified}`]);
+  });
+  it("keeps the body weight in the amount of a repeated drug", () => {
+    expect(list([row("Parasetamol", "3x900mg"), row("Parasetamol", "3x15 mg/kgBB")], "parasetamol 15 mg/kgBB tiga kali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol 15 mg/kgBB: ${verified}`]);
+  });
+  it("never names a component on a verified line that the therapy row left out", () => {
+    expect(list([row("Amlodipin + HCT", "1x1tablet")], "amlodipin 1 tablet sekali sehari. Tiap tablet mengandung 5 mg amlodipin.")).toEqual([`- Amlodipin 5 mg: ${verified}`]);
+  });
+  it("keeps two withheld rows of one drug generic, without their doses or notes", () => {
+    expect(list([row("Parasetamol 900 mg", "3x900mg", "anak setengah dosis", "5 hari"), row("Parasetamol", "3x800mg", "dewasa")], "parasetamol 500 mg tiga kali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol: ${withheld}`]);
+  });
+  it("shows an entry as not verified when it has no certain row, or its row shows no dose", () => {
+    const bundle = evidence("parasetamol 500 mg tiga kali sehari"), entry = { drug: "Parasetamol 500 mg", dose: "3x500mg", status: "verified" as const, evidenceIds: ["E1"] };
+    const gate = { forDiagnosis: uji, therapyRemoved: false, reason: "", drugs: [entry] };
+    for (const regimen of [undefined, [], [row("Parasetamol 500 mg", "3x500mg"), row("Parasetamol", "3x500mg")], [row("Parasetamol 500 mg", " ")]]) {
+      const text = theOracleCitations(bundle, undefined, gate, undefined, regimen);
+      expect(text).toContain(`- Parasetamol: ${withheld}`);
+      expect(text).not.toContain("terverifikasi (");
+    }
+  });
+  it.each([
+    ["a name without a strength", row("dihidroartemisinin+piperakuin", "1x4tablet"), tablet, `- Dihidroartemisinin+piperakuin: ${verified}`],
+    ["a name with extra spaces", row("Dihidroartemisinin  +  piperakuin", "1x4tablet"), tablet, `- Dihidroartemisinin  +  piperakuin: ${verified}`],
+    ["the same strengths in another spacing", row("Dihidroartemisinin 40mg+piperakuin 320mg", "1x4tablet"), tablet, `- Dihidroartemisinin 40mg+piperakuin 320mg: ${verified}`],
+    ["a dose in milligrams", row("parasetamol", "3x500mg", "bila demam"), ["parasetamol 500 mg tiga kali sehari"], `- Parasetamol: ${verified}`],
+    ["a withheld dose", row("Parasetamol 900 mg", "3x900mg", "bila demam"), ["parasetamol 500 mg tiga kali sehari"], `- Parasetamol: ${withheld}`],
+    ["a drug no passage names", row("Levofloksasin", "1x750mg"), ["parasetamol 500 mg tiga kali sehari"], "- Levofloksasin: tidak ditampilkan, indikasi tidak terverifikasi di Oracle"],
+  ])("keeps the earlier line for a drug written once: %s", (_, drafted, texts, line) => {
+    expect(list([drafted], ...texts)).toContain(line);
+  });
+  // Text saved before 2026-12-25 names the drafted drug on every line.
+  const saved = (regimen: Row[], texts: string[], now: string, before: string) => {
+    const bundle = evidence(...texts), gated = gateTherapy({ forDiagnosis: uji, regimen, interactions: [], contraindications: [] }, bundle, uji);
+    const result = { ...analysis.result, differential: { ...analysis.result.differential, likely: [{ ...uji, confidenceTier: "low" as const }] }, therapy: gated.therapy! };
+    const fresh = aadiMessage({ ...analysis, result, grounding: bundle, evidenceGate: gated.report });
+    expect(fresh.content).toContain(now);
+    const content = fresh.content.replace(now, before);
+    return { fresh, old: { ...fresh, content, originalContent: content } };
+  };
+  it.each([
+    ["a draft-only strength", [row("Dihidroartemisinin 999 mg + piperakuin 320 mg", "1x4tablet")], tablet, "- Dihidroartemisinin 40 mg + piperakuin 320 mg: dosis", "- Dihidroartemisinin 999 mg + piperakuin 320 mg: dosis"],
+    ["a drug written twice", [row("Parasetamol", "3x900mg", "anak"), row("Parasetamol", "3x500mg", "dewasa")], ["parasetamol 500 mg tiga kali sehari"], "- Parasetamol 500 mg: dosis", "- Parasetamol: dosis"],
+  ])("opens an answer saved with the earlier list as before and leaves an edited one as written: %s", (_, regimen, texts, now, before) => {
+    const { fresh, old } = saved(regimen, texts, now, before);
+    expect(analysisView(old)).toEqual(analysisView(fresh));
+    expect(analysisView(old)).not.toBeNull();
+    expect(diagnosisContent(old)).toBe(fresh.content);
+    const { originalContent: _original, ...bare } = old;
+    expect(_original).toBe(old.content);
+    expect(analysisView(bare)).toEqual(analysisView(fresh));
+    expect(analysisView({ ...bare, content: fresh.content })).toEqual(analysisView(fresh));
+    for (const edited of [{ ...old, content: `${old.content}\nCatatan dokter` }, { ...bare, content: `${old.content}\nCatatan dokter` }]) {
+      expect(analysisView(edited)).toBeNull();
+      expect(diagnosisContent(edited)).toBe(edited.content);
+    }
   });
 });
 

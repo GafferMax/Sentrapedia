@@ -314,6 +314,12 @@ const tidy = (text: string) => text.replace(STRIP, "")
 // Repeats until nothing changes: a removal can bring a leftover number next to a leftover unit ("3 (500 mg) kapsul"),
 // and STRIP matches every strength, so the fixed point holds none.
 export const unstrength = (text: string): string => { const next = tidy(text); return next === text ? text : unstrength(next); };
+const AMOUNT = new RegExp(STRENGTH.source + PER, "gi");
+/** The amounts written in a dose with their body-weight or volume tail, without its frequency or any other words; empty for a rate
+ * ("500 mg/jam", "500 mg per 8 jam"), whose time the gate does not check for every drug. For display only. */
+export const doseAmount = (dose: string): string => { const found = [...dose.matchAll(AMOUNT)].map(m => m[0].trim()); return found.some(a => /(?:\/|\bper\b)\s*(?!24\s*jam)(?:\d[\d.,]*\s*)?(?:jam|menit|mnt|detik)\b/i.test(a)) ? "" : found.join(" "); };
+// The components of a drafted drug name, each without its strength.
+const drugParts = (drug: string) => drug.split(/\s*\+\s*/).map(part => unstrength(part).trim()).filter(part => names(part).length);
 
 // Tablet-count doses (Gaffer, 2026-10-21: "kekuatan per tablet + jumlah + frekuensi"). A draft dose that is only a count
 // ("1x4tablet") is verified when a passage about the diagnosis gives, in one "dan"-separated part of a clause that names the drug
@@ -373,7 +379,7 @@ const tabletDose = (r: AadiTherapy["regimen"][number], evidence: { id: string; t
   const count = /^\d+$/.test(stated[1]) ? stated : undefined;
   const times = timesOf(r.dose.replace(stated[0], " "));
   const unit = /^ka?ps|^cap/i.test(stated[2]) ? "kapsul" : "tablet";
-  const parts = r.drug.split(/\s*\+\s*/).map(part => unstrength(part).trim()).filter(part => names(part).length);
+  const parts = drugParts(r.drug);
   if (!parts.length) return undefined;
   const last = names(parts.at(-1)!)[0];
   const aliases = passages.flatMap(p => [...p.text.matchAll(new RegExp(String.raw`(\p{L}+)(?:\s+(?:${SALTS.join("|")}))*\s*\((${SHORT})\)`, "gu"))]
@@ -600,18 +606,47 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
   return { therapy: kept.length ? gated : undefined, report: { forDiagnosis, therapyRemoved: !kept.length, reason, drugs } };
 }
 
+const drugKey = (drug: string) => (drugParts(drug).join(" + ") || unstrength(drug)).toLowerCase();
+
+/** The regimen row of each report entry, by position; `undefined` when it has none. The report and the regimen keep the drafted
+ * order, so the nth row of a name belongs to the nth entry of that name: a drug written twice keeps two verdicts. An entry the
+ * gate removed has no row. Drugs match by their components without strengths, as `tabletDose` rewrites a verified name. When a name
+ * has more or fewer entries than rows, which row belongs to which entry is unknown, so none of them is paired. */
+export function rowsOfReport(drugs: readonly GateDrug[], regimen: AadiTherapy["regimen"]): (number | undefined)[] {
+  const rows = regimen.map(r => drugKey(r.drug));
+  const entries = drugs.map(d => d.status === "removed" ? undefined : drugKey(d.drug));
+  return entries.map((name, j) => {
+    if (name === undefined) return undefined;
+    const own = rows.flatMap((row, i) => row === name ? [i] : []);
+    return own.length === entries.filter(entry => entry === name).length ? own[entries.slice(0, j).filter(entry => entry === name).length] : undefined;
+  });
+}
+
+/** Each report entry as the therapy section and the dose check list show it: its regimen row, the status that row bears out, and
+ * whether the report names the drug more than once. Without a certain row, or with a row that shows no dose, none is verified. */
+export function shownEntries(drugs: readonly GateDrug[], regimen: AadiTherapy["regimen"]): { entry: GateDrug; row?: AadiTherapy["regimen"][number]; status: GateStatus; repeated: boolean }[] {
+  const rows = rowsOfReport(drugs, regimen);
+  const keys = drugs.map(d => drugKey(d.drug));
+  return drugs.map((entry, j) => {
+    const at = rows[j], row = at === undefined ? undefined : regimen[at];
+    return { entry, row, status: entry.status === "verified" && !row?.dose.trim() ? "doseRemoved" : entry.status, repeated: keys.filter(key => key === keys[j]).length > 1 };
+  });
+}
+
 /** The one late-gate rule (Gaffer, 2026-10-17), used by the gateway, the browser client and stored drafts. The result's
  * therapy is gated for its likely diagnosis against the bundle. With an earlier report (`stored`), that report keeps its
  * removals and safety items; the doses the current gate no longer verifies are downgraded to doseRemoved, and (2026-10-21,
  * the tablet rule) a doseRemoved dose the current gate verifies from the same stored evidence is upgraded, so the report
- * never contradicts the dose shown. */
+ * never contradicts the dose shown. Each entry is compared with its own row (`rowsOfReport`), never with another row of the same drug;
+ * without a row, no entry stays verified. */
 export function applyTherapyGate(result: AadiResult, bundle: TheOracleGroundingBundle | undefined, stored?: EvidenceGateReport): { result: AadiResult; gate: EvidenceGateReport | undefined } {
   if (!result.therapy) return { result, gate: stored };
   const likely = result.differential.likely[0];
   // A stored regimen is the gated one, its removed doses blank; they are gated again from the report's audit copy.
-  const regimen = result.therapy.regimen.map(r => {
-    const removed = !r.dose && stored?.drugs.find(d => d.status === "doseRemoved" && d.dose && unstrength(d.drug) === r.drug);
-    return removed ? { ...r, drug: removed.drug, dose: removed.dose } : r;
+  const rows = stored ? rowsOfReport(stored.drugs, result.therapy.regimen) : [];
+  const regimen = result.therapy.regimen.map((r, i) => {
+    const own = r.dose ? undefined : stored?.drugs[rows.indexOf(i)];
+    return own?.status === "doseRemoved" && own.dose ? { ...r, drug: own.drug, dose: own.dose } : r;
   });
   const late = gateTherapy({ ...result.therapy, regimen }, bundle, likely && { icd10: likely.icd10, label: likely.label });
   if (!late.therapy) {
@@ -620,13 +655,13 @@ export function applyTherapyGate(result: AadiResult, bundle: TheOracleGroundingB
     return { result: withoutTherapy, gate: late.report };
   }
   if (!stored) return { result: { ...result, therapy: late.therapy }, gate: late.report };
-  // Drugs match without their strengths: a tablet dose is stored with the strength per tablet in its name.
-  const key = (drug: string) => unstrength(drug).toLowerCase();
-  const unverified = new Set(late.report.drugs.filter(d => d.status !== "verified").map(d => key(d.drug)));
-  const verified = new Map(late.report.drugs.filter(d => d.status === "verified").map(d => [key(d.drug), d.evidenceIds]));
   return {
     result: { ...result, therapy: { ...result.therapy, regimen: late.therapy.regimen } },
-    gate: { ...stored, drugs: stored.drugs.map(d => d.status === "verified" && unverified.has(key(d.drug)) ? { ...d, status: "doseRemoved" as const }
-      : d.status === "doseRemoved" && verified.has(key(d.drug)) ? { ...d, status: "verified" as const, evidenceIds: verified.get(key(d.drug))! } : d) },
+    gate: { ...stored, drugs: stored.drugs.map((d, j) => {
+      const row = rows[j];
+      const now = row === undefined ? undefined : late.report.drugs[row];
+      if (d.status === "verified" && now?.status !== "verified") return { ...d, status: "doseRemoved" as const };
+      return d.status === "doseRemoved" && now?.status === "verified" ? { ...d, status: "verified" as const, evidenceIds: now.evidenceIds } : d;
+    }) },
   };
 }
