@@ -32,7 +32,7 @@ it("preserves the exact report and clipboard output for a synthetic answer", () 
   const message = aadiMessage(withDifferential({ likely: [], alternatives: [], cannotMiss: [] }));
   const output = { report: message.content, summary: summaryCopies(message.content), pcare: pcareCopies(message, message.content) };
   // Locks the text and clipboard payload without adding a second copy of the report.
-  expect(createHash("sha256").update(JSON.stringify(output)).digest("hex")).toBe("e1d5ffa022780302d19883deef0eef0e724f99aac87d6b5a583d6e8cd5cda936");
+  expect(createHash("sha256").update(JSON.stringify(output)).digest("hex")).toBe("8d8edf82a80149070313fac7ab3eabc3a8b32e0b522b4e7018bf3fe778a8e7f9");
 });
 
 describe("TheOracle citation persistence", () => {
@@ -492,7 +492,7 @@ describe("the dose check list names only what the therapy row shows", () => {
     expect(list([row("Parasetamol", "3x900mg"), row("Parasetamol", "3x15 mg/kgBB")], "parasetamol 15 mg/kgBB tiga kali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol 15 mg/kgBB: ${verified}`]);
   });
   it("never names a component on a verified line that the therapy row left out", () => {
-    expect(list([row("Amlodipin + HCT", "1x1tablet")], "amlodipin 1 tablet sekali sehari. Tiap tablet mengandung 5 mg amlodipin.")).toEqual([`- Amlodipin 5 mg: ${verified}`]);
+    expect(list([row("Amlodipin + HCT", "1x1tablet")], "amlodipin 1 tablet sekali sehari. Tiap tablet mengandung 5 mg amlodipin.")).toEqual([`- Amlodipin + HCT: ${withheld}`]);
   });
   it("keeps two withheld rows of one drug generic, without their doses or notes", () => {
     expect(list([row("Parasetamol 900 mg", "3x900mg", "anak setengah dosis", "5 hari"), row("Parasetamol", "3x800mg", "dewasa")], "parasetamol 500 mg tiga kali sehari")).toEqual([`- Parasetamol: ${withheld}`, `- Parasetamol: ${withheld}`]);

@@ -181,7 +181,8 @@ const owned = (text: string, drug: string, fornas: boolean) => {
     const columns = COLUMNS.exec(window);
     if (tokens(previous).some(word => word.length >= 2 && !own.includes(word) && !ALLOWED.has(word)) && columns && !COUNTED.test(columns[6])) return [];
     const spans = ownedSpans(text.slice(from, to), own, partners, code, fornas).map(([a, b]): [number, number] => [from + a, from + b]);
-    return rest.every(word => clause.includes(word)) ? [{ from, spans }] : [];
+    const near = text.slice(Math.max(0, m.index - 60), m.index).split(/[;,\n]|\.\s/).at(-1) + " " + text.slice(m.index, to).split(/[;\n]|\.\s/)[0];
+    return rest.every(word => clause.includes(word) && tokens(near).includes(word)) && namedAsWritten(near, drug) ? [{ from, spans }] : [];
   });
 };
 // Words that do not single out one disease: qualifiers, function words, and any word in three or more catalog names (demam, akut, jantung).
@@ -314,12 +315,71 @@ const tidy = (text: string) => text.replace(STRIP, "")
 // Repeats until nothing changes: a removal can bring a leftover number next to a leftover unit ("3 (500 mg) kapsul"),
 // and STRIP matches every strength, so the fixed point holds none.
 export const unstrength = (text: string): string => { const next = tidy(text); return next === text ? text : unstrength(next); };
+// Numbers that are not amounts: how often, how long, when, age and body weight. What is left after these and the readable strengths is
+// a number the gate cannot read ("999", "999 mgs", "3 gr"), and it is not shown as verified. The numbers taken out are recognised by
+// their shape, not checked against the source.
+const VALUE = String.raw`\d+(?:[.,]\d+)?`;
+const SPAN = String.raw`${VALUE}(?:${RANGE}[<>≤≥]?\s*${VALUE})?`;
+const TIMES_COUNT = String.raw`(?<![\d.,/])(?:1\d|2[0-4]|[1-9])(?![\d/]|[.,]\d)`;
+// Units `strengths` does not read: a number or a number word before one is an unread amount.
+const ANY_UNIT = String.raw`(?:${Object.values(UNITS).slice(0, -1).join("|")}|ampule?s?|ampoules?|vials?|flakon|botol|sac?hets?|saset|bungkus|sendok|sdt|sdm|cth|supp?ositoria|ovula|tube|cc|grs?|grams|mgs|mcgs|kg|liter)(?!\p{L})`;
+const THEN_UNIT = String.raw`[\s,;:.()[\]@]*${ANY_UNIT}`;
+// No unit may follow such a number, also not behind a bracket, a comma or "@"; right behind it only these words may stand, without a unit after them.
+const NOT_UNIT = String.raw`(?!\s*(?!(?:sehari|hari|per|selama|sebelum|sesudah|setelah|saat|tiap|setiap|bila|jika|kali|untuk|dan|pasca\p{L}*|p\.?c|a\.?c|p\.?o|i\.?v|i\.?m|s\.?c|prn|oral|pagi|siang|sore|malam)\b(?!${THEN_UNIT}))\p{L}|${THEN_UNIT})`;
+const PERIOD = String.raw`(?:jam|menit|mnt|detik|hari|hr|minggu|mgg|pekan|bulan|bln|tahun|thn|th|h)\b`;
+// "per hari 80", "/hari 999" and "tiap jam 80" give an amount for a time, not a day or an hour.
+const NOT_RATE = String.raw`(?<!(?:\/|\b(?:per|tiap|setiap))[\s-]*)`;
+const SLOT = String.raw`(?:1\/2|[0-3])`;
+const NOT_AMOUNTS = [
+  // "3 x 1" and "3 dd 1" (de die, a day); "1-0-1", the morning, noon and night count. "1-0-999" and "999 dd" stay unread.
+  String.raw`${TIMES_COUNT}\s*(?:[x×]|dd)\s*1(?!\d|[.,]\d|\/(?!\s*hari\b))${NOT_UNIT}`,
+  String.raw`${TIMES_COUNT}(?:${RANGE}${TIMES_COUNT})?\s*(?:[x×]|kali\b|dd(?!\p{L}))`,
+  String.raw`(?<![\p{L}\d.,/]|\d\s*-\s*)${SLOT}(?:\s*-\s*${SLOT}){2,3}(?!\s*-|[\d/]|[.,]\d)${NOT_UNIT}`,
+  String.raw`[x×]\s*${TIMES_COUNT}${NOT_UNIT}`,
+  String.raw`(?:(?<!\d\s*)\/|\bper)\s*\d{1,2}(?:${RANGE}\d{1,2})?\s*${PERIOD}`,
+  String.raw`(?<![\d.,/])${SPAN}\s*${PERIOD}`,
+  String.raw`${NOT_RATE}\b(?:hari|minggu|bulan)\s*(?:ke\s*-?\s*)?\d{1,2}(?:${RANGE}\d{1,2})?(?![\d/]|[.,]\d)${NOT_UNIT}`,
+  String.raw`${NOT_RATE}\b(?:jam|pukul)\s*\d{1,2}(?:[.:]\d{2}(?:\s*(?:,|dan)\s*\d{1,2}[.:]\d{2})*)?(?![\d/]|[.,]\d)${NOT_UNIT}`,
+  String.raw`(?<![\d.,/])${SPAN}\s*(?:kg|kilogram)\b`,
+  String.raw`(?<![\d.,/])${TIMES_COUNT}(?:${RANGE}${TIMES_COUNT})?\s*(?:dosis|siklus)\b`,
+].map(source => new RegExp(source, "giu"));
+// A route, duration or note may also hold a name with a digit ("vitamin B6", "SpO2"), a date, a temperature, a blood pressure or a limit
+// of a named value ("eGFR < 30"), but not of a dose ("dosis < 999").
+const NOT_AMOUNTS_IN_TEXT = [
+  String.raw`\b(?:trimester|derajat|stadium|grade|tipe|skor|NIHSS)\s*[<>≤≥]?\s*\d{1,2}(?:${RANGE}\d{1,2})?(?!\d|[.,/]\d)${NOT_UNIT}`,
+  String.raw`(?<![\p{L}\d])\d{1,2}[-/.]\d{1,2}[-/.]\d{4}(?!\d)`,
+  String.raw`(?<![\d.,/])${SPAN}\s*(?:°\s*C\b|mmHg\b)`, String.raw`(?<![\d.,/])\d{2,3}\s*/\s*\d{2,3}\s*mmHg\b`,
+  String.raw`(?<![\p{L}\d])(?!(?:dosis|dose|maks|max|total|sampai|hingga)\p{L}*\s*[<>≤≥])\p{L}[\p{L}\d]*\s*[<>≤≥]=?\s*${VALUE}(?![\d/]|[.,]\d)${NOT_UNIT}`,
+  String.raw`(?<![\p{L}\d])(?!(?:dosis|dose|maks|max|min|total|beri|po|iv|im|sc|x|ke)\d)\p{L}{1,5}\d{1,2}\p{L}{0,2}(?![\p{L}\d])`,
+].map(source => new RegExp(source, "giu"));
+// "sepuluh", "sebelas", "seratus" and "seribu" are read as "se" and the next word: listing them too would give a long run of them
+// exponentially many readings.
+const NUMBER_WORDS = String.raw`(?<!\p{L}|\d\s*)(?:(?:se|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|setengah|separuh|seperempat|belas|puluh|ratus|ribu|juta)\s*)+`;
+const SPELLED = new RegExp(String.raw`${NUMBER_WORDS}(?:[([]\s*)?${ANY_UNIT}`, "giu");
+const leftover = (text: string, shapes: RegExp[]) => shapes.reduce((rest, shape) => rest.replace(shape, " ¤ "), text.replace(/(?<!\p{L})m[²³2](?![\p{L}\d])/gu, "m").replace(STRENGTH, " ¤ "));
+const unread = (text: string, field = false) => text.search(SPELLED) >= 0 || /\p{N}/u.test(leftover(text, field ? [...NOT_AMOUNTS, ...NOT_AMOUNTS_IN_TEXT] : NOT_AMOUNTS));
+// The words of a name that `names` skips: short ones ("HCT", the G of "penisilin G"), and ones with a digit ("B6", "5-FU", "70/30").
+// Each must stand in the passage as written; a bare number is an unread amount.
+const JOINING = new Set(["dan", "atau", "serta", "and", "or", "of", "plus"]);
+const plainWords = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z]+/).filter(Boolean);
+const shortWords = (drug: string) => plainWords(unstrength(drug)).filter(word => word.length < 4 && !ABBREVIATIONS[word] && !SALT.has(spell(word)) && !ALLOWED.has(spell(word)) && !JOINING.has(word));
+const numbered = (drug: string) => leftover(drug, []).match(/[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*(?:[-/:.,][\p{L}\p{N}]+)*/gu) ?? [];
+const namedAsWritten = (text: string, drug: string) => {
+  // Without the strengths, so the "g" of "1 g" is not the G of "penisilin G".
+  const words = plainWords(leftover(text, []));
+  return drug.search(SPELLED) < 0 && shortWords(drug).every(word => words.includes(word)) && numbered(drug).every(word => /\p{L}|\d[/:]\d/u.test(word)
+    && new RegExp(String.raw`(?<![\p{L}\p{N}.,/:])${word.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?![\p{L}\p{N}]|[.,/:]\d|\s*(?:${Object.values(UNITS).join("|")})(?!\p{L}))`, "iu").test(text));
+};
+/** A drug name for display beside a withheld dose: without strengths and without the bare numbers the gate cannot read. */
+export const shownName = (drug: string): string => unstrength(unstrength(drug).replace(SPELLED, " ").replace(/(?<![\p{L}\p{N}\-/:.,])\p{N}+(?:[.,]\p{N}+)*(?![\p{L}\-/:]|[.,]?\p{N})(?:\s*(?:mgs|mcgs|grs?|cc|(?:mili|milli|mikro|micro)\p{L}+)(?!\p{L}))?|(?<![\p{L}\p{N}])\p{N}+(?:mgs|mcgs|grs?|cc|(?:mili|milli|mikro|micro)\p{L}+)(?!\p{L})/giu, " "));
 const AMOUNT = new RegExp(STRENGTH.source + PER, "gi");
 /** The amounts written in a dose with their body-weight or volume tail, without its frequency or any other words; empty for a rate
  * ("500 mg/jam", "500 mg per 8 jam"), whose time the gate does not check for every drug. For display only. */
 export const doseAmount = (dose: string): string => { const found = [...dose.matchAll(AMOUNT)].map(m => m[0].trim()); return found.some(a => /(?:\/|\bper\b)\s*(?!24\s*jam)(?:\d[\d.,]*\s*)?(?:jam|menit|mnt|detik)\b/i.test(a)) ? "" : found.join(" "); };
 // The components of a drafted drug name, each without its strength.
 const drugParts = (drug: string) => drug.split(/\s*\+\s*/).map(part => unstrength(part).trim()).filter(part => names(part).length);
+// A component without a word of four letters ("HCT") is not among them, so nothing may be shown or counted from the parts alone.
+const dropsPart = (drug: string) => drug.split(/\s*\+\s*/).filter(part => /\p{L}/u.test(unstrength(part))).length > drugParts(drug).length;
 
 // Tablet-count doses (Gaffer, 2026-10-21: "kekuatan per tablet + jumlah + frekuensi"). A draft dose that is only a count
 // ("1x4tablet") is verified when a passage about the diagnosis gives, in one "dan"-separated part of a clause that names the drug
@@ -381,6 +441,7 @@ const tabletDose = (r: AadiTherapy["regimen"][number], evidence: { id: string; t
   const unit = /^ka?ps|^cap/i.test(stated[2]) ? "kapsul" : "tablet";
   const parts = drugParts(r.drug);
   if (!parts.length) return undefined;
+  if (dropsPart(r.drug)) return null;
   const last = names(parts.at(-1)!)[0];
   const aliases = passages.flatMap(p => [...p.text.matchAll(new RegExp(String.raw`(\p{L}+)(?:\s+(?:${SALTS.join("|")}))*\s*\((${SHORT})\)`, "gu"))]
     .filter(m => tokens(m[1]).includes(last) && parts.slice(0, -1).every(part => names(part).every(word => tokens(p.text.slice(Math.max(0, m.index - 120), m.index)).includes(word))))
@@ -556,16 +617,21 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
   const passages = bundle.evidence.map(item => { const words = tokens(item.text); const read = withoutCombined(item.source.origin === "ssot" ? item.text.replace(CROSS_REFERENCED, " ").replace(MERGED, " ") : item.text); const text = diabetic ? perDay(read) : read; return { id: item.evidenceId, text, dosing: type ? dosesOfType(item.source.title, text, type) : text, fornas: /fornas/i.test(item.source.title), words, about: about(item, words) }; });
   const naming = (drug: string) => passages.filter(p => mentions(p.words, drug));
   // A strength counts only from a passage about the diagnosis: an azole list for cryptococcosis does not dose pityriasis versicolor.
-  const dosingFor = (drug: string) => naming(drug).filter(p => p.about).map(p => ({ ...p, text: p.dosing }));
+  const dosingFor = (drug: string, asWritten = true) => naming(drug).filter(p => p.about && (!asWritten || namedAsWritten(p.text, drug))).map(p => ({ ...p, text: p.dosing }));
   // A strength outside `dose` is shown only when one passage naming the drug carries all of it.
   const carried = (text: string, among: { text: string }[], percent = true) => { const patterns = strengths(text, percent); return !patterns.length || among.some(p => patterns.every(pattern => pattern.test(p.text))); };
   const counted = new Map<number, { drug: string; dose: string }>();
   const drugs = therapy.regimen.map((r, i): GateDrug => {
     const named = naming(r.drug);
     if (!named.length) return { drug: r.drug, dose: r.dose, status: "removed", evidenceIds: [] };
+    if (unread(r.dose)) return { drug: r.drug, dose: r.dose, status: "doseRemoved", evidenceIds: named.map(p => p.id) };
     // A dose that is only a tablet or capsule count tries the tablet rule first, which also shows the strength per tablet;
     // otherwise the count is read as before.
-    const tablet = new RegExp(String.raw`\d\s*${COUNT_UNIT}`, "i").test(r.dose) ? tabletDose(r, dosingFor(r.drug), passages.filter(p => p.about).map(p => ({ ...p, text: p.dosing }))) : undefined;
+    // The count must stand on every passage that names the drug, then on those that name each component as written: a passage
+    // that writes the name another way may still tie the count to a body weight. When the two give another strength, neither is shown.
+    const agreed = (all: ReturnType<typeof tabletDose>, own: () => ReturnType<typeof tabletDose>) => { const written = all && own(); return all && written && (written.drug !== all.drug || written.dose !== all.dose) ? null : written; };
+    const count = (among: Parameters<typeof tabletDose>[1]) => tabletDose(r, among, passages.filter(p => p.about).map(p => ({ ...p, text: p.dosing })));
+    const tablet = new RegExp(String.raw`\d\s*${COUNT_UNIT}`, "i").test(r.dose) ? agreed(count(dosingFor(r.drug, false)), () => count(dosingFor(r.drug))) : undefined;
     if (tablet) { counted.set(i, { drug: tablet.drug, dose: tablet.dose }); return { drug: r.drug, dose: r.dose, status: "verified", evidenceIds: tablet.evidenceIds }; }
     if (tablet === null) return { drug: r.drug, dose: r.dose, status: "doseRemoved", evidenceIds: named.map(p => p.id) };
     const patterns = strengths(r.dose + " " + r.drug, true, true);
@@ -580,16 +646,19 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
     // It is blanked when that would cut a condition loose or drop an exception ("Hindari bila CrCl <30 ml/menit, kurangi dosis").
     const named = dosingFor(r.drug);
     const text = (field: string) => {
+      if (unread(field, true)) return "";
       const parts = field.split(CLAUSE);
       const clauses = parts.filter((_, i) => i % 2 === 0);
       const cut = clauses.findIndex(clause => !carried(clause, named));
       if (cut < 0) return carried(field, named) ? field : "";
+      // Cut only where no passage about the drug has the rest: one that writes the name another way may hold the limit cut off here.
+      if (clauses.findIndex(clause => !carried(clause, dosingFor(r.drug, false))) !== cut) return "";
       const kept = parts.slice(0, 2 * cut).join("").replace(/[\s;,.]+$/, "");
       const balanced = (kept.match(/\(/g) ?? []).length === (kept.match(/\)/g) ?? []).length;
       return cut && balanced && carried(kept, named) && !clauses.slice(cut).some(clause => CONDITION.test(clause.trim())) ? kept + PARTIAL : "";
     };
     const i = therapy.regimen.indexOf(r);
-    return { ...(drugs[i].status === "verified" ? { ...r, ...counted.get(i) } : { ...r, drug: unstrength(r.drug), dose: "" }), route: text(r.route), duration: text(r.duration), note: text(r.note) };
+    return { ...(drugs[i].status === "verified" ? { ...r, ...counted.get(i) } : { ...r, drug: shownName(r.drug), dose: "" }), route: text(r.route), duration: text(r.duration), note: text(r.note) };
   };
   const safety = (items: string[]) => items.flatMap(item => {
     const words = tokens(item);
@@ -598,7 +667,7 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
     if (named.length && !keptNamed.length) return [];
     if (!carried(item, passages.filter(p => (keptNamed.length ? keptNamed : kept).some(r => mentions(p.words, r.drug))), false)) return [];
     const specific = words.filter(w => w.length >= 5 && !named.some(r => tokens(r.drug).includes(w)));
-    const supported = keptNamed.length > 0 && passages.some(p => keptNamed.every(r => mentions(p.words, r.drug)) && SAFETY_TERM.test(p.text.toLowerCase()) && specific.some(w => p.words.includes(w)));
+    const supported = keptNamed.length > 0 && !unread(item, true) && passages.some(p => keptNamed.every(r => mentions(p.words, r.drug)) && SAFETY_TERM.test(p.text.toLowerCase()) && specific.some(w => p.words.includes(w)));
     return [supported ? item : item + UNVERIFIED];
   });
   const gated: AadiTherapy = { forDiagnosis, regimen: kept.map(shown), interactions: safety(therapy.interactions), contraindications: safety(therapy.contraindications) };
@@ -606,7 +675,7 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
   return { therapy: kept.length ? gated : undefined, report: { forDiagnosis, therapyRemoved: !kept.length, reason, drugs } };
 }
 
-const drugKey = (drug: string) => (drugParts(drug).join(" + ") || unstrength(drug)).toLowerCase();
+const drugKey = (drug: string) => shownName(drugParts(drug).join(" + ") || unstrength(drug)).toLowerCase();
 
 /** The regimen row of each report entry, by position; `undefined` when it has none. The report and the regimen keep the drafted
  * order, so the nth row of a name belongs to the nth entry of that name: a drug written twice keeps two verdicts. An entry the
@@ -635,7 +704,7 @@ export function shownEntries(drugs: readonly GateDrug[], regimen: AadiTherapy["r
 
 /** The one late-gate rule (Gaffer, 2026-10-17), used by the gateway, the browser client and stored drafts. The result's
  * therapy is gated for its likely diagnosis against the bundle. With an earlier report (`stored`), that report keeps its
- * removals and safety items; the doses the current gate no longer verifies are downgraded to doseRemoved, and (2026-10-21,
+ * removals and safety items, marked as not verified when they hold an amount the gate cannot read; the doses the current gate no longer verifies are downgraded to doseRemoved, and (2026-10-21,
  * the tablet rule) a doseRemoved dose the current gate verifies from the same stored evidence is upgraded, so the report
  * never contradicts the dose shown. Each entry is compared with its own row (`rowsOfReport`), never with another row of the same drug;
  * without a row, no entry stays verified. */
@@ -645,8 +714,9 @@ export function applyTherapyGate(result: AadiResult, bundle: TheOracleGroundingB
   // A stored regimen is the gated one, its removed doses blank; they are gated again from the report's audit copy.
   const rows = stored ? rowsOfReport(stored.drugs, result.therapy.regimen) : [];
   const regimen = result.therapy.regimen.map((r, i) => {
-    const own = r.dose ? undefined : stored?.drugs[rows.indexOf(i)];
-    return own?.status === "doseRemoved" && own.dose ? { ...r, drug: own.drug, dose: own.dose } : r;
+    const own = stored?.drugs[rows.indexOf(i)];
+    // A tablet count stored as verified before short components were checked shows a name without them; the audit copy has the full one.
+    return own?.dose && (r.dose ? dropsPart(own.drug) : own.status === "doseRemoved") ? { ...r, drug: own.drug, dose: own.dose } : r;
   });
   const late = gateTherapy({ ...result.therapy, regimen }, bundle, likely && { icd10: likely.icd10, label: likely.label });
   if (!late.therapy) {
@@ -655,8 +725,9 @@ export function applyTherapyGate(result: AadiResult, bundle: TheOracleGroundingB
     return { result: withoutTherapy, gate: late.report };
   }
   if (!stored) return { result: { ...result, therapy: late.therapy }, gate: late.report };
+  const marked = (items: string[]) => items.map(item => item.endsWith(UNVERIFIED) || !unread(item, true) ? item : item + UNVERIFIED);
   return {
-    result: { ...result, therapy: { ...result.therapy, regimen: late.therapy.regimen } },
+    result: { ...result, therapy: { ...result.therapy, regimen: late.therapy.regimen, interactions: marked(result.therapy.interactions), contraindications: marked(result.therapy.contraindications) } },
     gate: { ...stored, drugs: stored.drugs.map((d, j) => {
       const row = rows[j];
       const now = row === undefined ? undefined : late.report.drugs[row];
