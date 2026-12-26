@@ -37,11 +37,12 @@ export async function purgePrincipal(principal: string): Promise<number> {
   return withPrincipal(principal, async client => (await client.query("delete from profile where user_id = $1", [principal])).rowCount ?? 0);
 }
 
+// The reads name the owner themselves, as the writes and the erasure do, in addition to the row-level-security policy.
 export async function pullEncounters(principal: string): Promise<SyncedDocument[]> {
   return withPrincipal(principal, async client => {
     const { rows } = await client.query<{ doc_id: string; format_version: number; patient_ref: string | null; body: SyncEncounterBody; updated_at: Date }>(
-      "select doc_id, format_version, patient_ref, body, updated_at from workspace_sync where format_version = $1 order by updated_at desc",
-      [syncFormatVersion],
+      "select doc_id, format_version, patient_ref, body, updated_at from workspace_sync where user_id = $1 and format_version = $2 order by updated_at desc",
+      [principal, syncFormatVersion],
     );
     return rows.map(row => ({ docId: row.doc_id, formatVersion: row.format_version, patientRef: row.patient_ref, body: row.body, updatedAt: row.updated_at.toISOString() }));
   });
@@ -68,5 +69,5 @@ export async function pushTemplates(principal: string, templates: PersonalTempla
 }
 
 export async function pullTemplates(principal: string): Promise<unknown[]> {
-  return withPrincipal(principal, async client => (await client.query<{ body: unknown }>("select body from personal_template order by updated_at desc")).rows.map(row => row.body));
+  return withPrincipal(principal, async client => (await client.query<{ body: unknown }>("select body from personal_template where user_id = $1 order by updated_at desc", [principal])).rows.map(row => row.body));
 }
