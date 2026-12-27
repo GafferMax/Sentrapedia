@@ -32,7 +32,7 @@ it("preserves the exact report and clipboard output for a synthetic answer", () 
   const message = aadiMessage(withDifferential({ likely: [], alternatives: [], cannotMiss: [] }));
   const output = { report: message.content, summary: summaryCopies(message.content), pcare: pcareCopies(message, message.content) };
   // Locks the text and clipboard payload without adding a second copy of the report.
-  expect(createHash("sha256").update(JSON.stringify(output)).digest("hex")).toBe("cc83398e2fd2888054ee15e4c62134c0f3cb6036cf5e50d5e0d321da96a752dd");
+  expect(createHash("sha256").update(JSON.stringify(output)).digest("hex")).toBe("d6d6412092feb9b67dceddc51c1bf041ba96d11417efd7ab25b9bcb65475a409");
 });
 
 describe("TheOracle citation persistence", () => {
