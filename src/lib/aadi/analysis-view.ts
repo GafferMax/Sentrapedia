@@ -33,7 +33,7 @@ export function analysisView(message: Pick<Message, "sourceText" | "content" | "
   const cited = [source.grounding, source.therapyGrounding, storedGate, source.catalogueGrounding] as const;
   const written = () => { const draft = (warnings: boolean) => aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate, warnings); const current = theOracleCitations(...cited, stored.result.therapy?.regimen); return [draft(true) + current, draft(false) + current, draft(false) + earlierTheOracleCitations(...cited)]; };
   if (!(message.originalContent === undefined ? written() : [message.originalContent]).includes(message.content)) return null;
-  const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding, source.catalogueGrounding), storedGate);
+  const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding, source.catalogueGrounding), storedGate, stored.data.demographics.ageYears);
   return {
     ...(focus ? { focus } : {}),
     discussion: { facts: caseFacts(stored.data), missing: result.missingInformation, ...(result.reasoningNote?.trim() ? { note: result.reasoningNote.trim() } : {}) },
