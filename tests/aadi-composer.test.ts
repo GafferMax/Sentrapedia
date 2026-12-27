@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { caseMismatch, knownCaseFields, composerCase, composerUsesAadi, composerAadiMessages, emptyCaseFields, encounterCase, invalidCaseField, readCaseFields } from "../src/lib/aadi/composer";
+import { addsToCase, analysisCase, caseMismatch, knownCaseFields, composerCase, composerUsesAadi, composerAadiMessages, emptyCaseFields, encounterCase, invalidCaseField, readCaseFields } from "../src/lib/aadi/composer";
 import { emptyCase, type AadiAnalysis } from "../src/lib/aadi/contract";
 import { validCase } from "../src/lib/aadi/contract";
 import { hasAadiSource } from "../src/lib/aadi/presentation";
@@ -119,5 +119,23 @@ describe("the case an encounter already holds", () => {
     expect(encounterCase(undefined)).toBe("");
     expect(encounterCase(holding("Batuk 3 hari"))).toBe("Batuk 3 hari");
     expect(encounterCase(holding("Pria 40 tahun, batuk", "Pria 40 tahun, batuk berdahak", "Suhu 38,5", "Suhu 38,5"))).toBe("Pria 40 tahun, batuk berdahak\nSuhu 38,5");
+  });
+  it("analyses added findings with the case they belong to, the later value winning", () => {
+    const open = holding("Pria 40 tahun, BB 65 kg, demam 5 hari, suhu 39,1", "BB 64 kg");
+    const input = analysisCase("trombosit 90.000, suhu 38,2", open);
+    expect(input.text).toBe("Pria 40 tahun, BB 65 kg, demam 5 hari, suhu 39,1\nBB 64 kg\nTemuan tambahan: trombosit 90.000, suhu 38,2");
+    expect(input).toMatchObject({ fields: { age: "40", sex: "M", temperature: "38,2" }, weightKg: 64 });
+    expect(composerCase(input.text, "", undefined, input.fields, input.weightKg).demographics).toEqual({ ageYears: 40, sex: "M", weightKg: 64 });
+    expect(validCase(composerCase(input.text, "", undefined, input.fields, input.weightKg))).toBe(true);
+    // Sent again, or sent without new text: nothing is doubled.
+    expect(analysisCase("BB 64 kg", open).text).toBe(encounterCase(open));
+    expect(analysisCase(encounterCase(open), open).text).toBe(encounterCase(open));
+  });
+  it("never mixes a text that names its own patient, or a first case, with another", () => {
+    const open = holding("Pria 40 tahun, BB 65 kg, demam");
+    expect(addsToCase("Wanita 30 tahun, batuk", open)).toBe(false);
+    expect(analysisCase("Wanita 30 tahun, batuk", open)).toEqual({ text: "Wanita 30 tahun, batuk", fields: { ...emptyCaseFields(), age: "30", sex: "F" }, weightKg: undefined });
+    expect(analysisCase("batuk", { messages: [] }).text).toBe("batuk");
+    expect(analysisCase("Anak usia 4 tahun, BB turun 2 kg", { messages: [] }).weightKg).toBeUndefined();
   });
 });

@@ -24,7 +24,7 @@ import { KnowledgeDialog } from "./knowledge-dialog";
 import { diagnosisContent, aadiMessage, hasAadiSource, pcareCopies } from "../lib/aadi/presentation";
 import { copyPaneText, paneDocuments } from "../lib/document-pane";
 import type { AadiAnalysis } from "../lib/aadi/contract";
-import { caseMismatch, composerCase, composerUsesAadi, composerAadiMessages, emptyCaseFields, encounterCase, knownCaseFields, readCaseFields } from "../lib/aadi/composer";
+import { addsToCase, analysisCase, caseMismatch, composerCase, composerUsesAadi, composerAadiMessages, encounterCase, knownCaseFields, readCaseFields } from "../lib/aadi/composer";
 import { AadiRequestError, requestAadiAnalysis } from "../lib/aadi/client";
 import type { StageEvent } from "../lib/aadi/stage-stream";
 import { smooth } from "./smooth";
@@ -169,7 +169,9 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
     let arriving = false;
     try {
       // The composer is one text box (Gaffer, 2026-11-04): age, sex and vitals are read from the text that is sent.
-      const analysis = await requestAadiAnalysis(composerCase(text, current.context, casePatient, { ...emptyCaseFields(), ...readCaseFields(text) }), { ...requestOptions(controller), onStage: event => { if (isCurrentRequest(controller)) setStages(list => [...list, event]); } });
+      // Findings added to an open encounter are analysed with the case they belong to.
+      const input = analysisCase(text, current);
+      const analysis = await requestAadiAnalysis(composerCase(input.text, current.context, casePatient, input.fields, input.weightKg), { ...requestOptions(controller), onStage: event => { if (isCurrentRequest(controller)) setStages(list => [...list, event]); } });
       if (controller.signal.aborted || !isCurrentRequest(controller)) return;
       // The wait card leaves and the answer (with its document pane) arrives in one cross-fade, so the chat column's
       // change of width reads as one soft step instead of a jump. A cancel in the frame before the fade still wins.
@@ -237,7 +239,7 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
     setReport({ encounterId, messageId: null });
     setPane({ activeId });
   }} overview={<EncounterOverview state={state} encounter={encounter} patient={patient} {...overviewActions}/>} tools={paneTools} onClose={closePane} dispatch={dispatch} onToast={notify} drafts={drafts} onDraft={setDraft}/>;
-  const composerProps: ComponentProps<typeof Composer> = { prompt, onPrompt: updatePrompt, mode, onMode: changeMode, settings: state.settings, onModel: (model) => dispatch({ type: "settings.save", settings: { ...state.settings, model } }), context, onContext: () => openDialog("context"), onScribe: () => openDialog("scribe"), encounter, patientName: patient?.name, templates: state.templates ?? [], favorites: state.favorites ?? [], templateKey, onTemplate: chooseTemplate, onSubmit: () => generate(), reusesCase: !busy && !!prompt.trim() && !stripOpening(prompt) && !!encounterCase(encounter), busy, aadiEnabled: composerUsesAadi(mode, !!selectedTemplate), analysisError, analysisNoMatch, onCancelAnalysis: cancelAnalysis, onFallback: fallbackDraft,
+  const composerProps: ComponentProps<typeof Composer> = { prompt, onPrompt: updatePrompt, mode, onMode: changeMode, settings: state.settings, onModel: (model) => dispatch({ type: "settings.save", settings: { ...state.settings, model } }), context, onContext: () => openDialog("context"), onScribe: () => openDialog("scribe"), encounter, patientName: patient?.name, templates: state.templates ?? [], favorites: state.favorites ?? [], templateKey, onTemplate: chooseTemplate, onSubmit: () => generate(), addsToCase: !busy && addsToCase(stripOpening(prompt), encounter), reusesCase: !busy && !!prompt.trim() && !stripOpening(prompt) && !!encounterCase(encounter), busy, aadiEnabled: composerUsesAadi(mode, !!selectedTemplate), analysisError, analysisNoMatch, onCancelAnalysis: cancelAnalysis, onFallback: fallbackDraft,
     mismatch: heldHere && { onNew: () => generate(heldHere.text, heldHere.mode, heldHere.useTemplate, heldHere.local, heldHere.fallback, { confirmed: true, fresh: true }), onKeep: () => generate(heldHere.text, heldHere.mode, heldHere.useTemplate, heldHere.local, heldHere.fallback, { confirmed: true }) } };
 
   if (restoring) return <main className="system-loading" aria-busy="true"><PixelLoader label="Sedang membuka workspace…"/><p>Membuka workspace…</p></main>;
