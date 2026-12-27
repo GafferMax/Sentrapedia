@@ -27,7 +27,7 @@ Preserve a human-readable runtime component inventory.
 
 | Component | Form | Status |
 | --- | --- | --- |
-| Node.js >=22 | runtime | required; version constraint declared |
+| Node.js 24.x | runtime | required; pinned to the major version Vercel runs |
 | Bootstrap CSS 5.3.8 | mirrored browser asset | license verification required |
 | Bootstrap Icons 1.11.3 | mirrored browser asset | license/fonts present; verify notice |
 | Slick Carousel 1.8.1 | mirrored browser asset | license verification required |
