@@ -204,7 +204,7 @@ const catalogStats = () => {
   }
   return counted;
 };
-const GENERIC = new Set(["diabetes", "melitus", "janin", "gawat", "terganggu", "waktu", "lewat", "ganda", "pusat", "tali", "dalam", "bahu", "kulit", "basal", "plasenta", "solusio", "ganas", "pleura", "chest", "sendi", "skuamosa", "uteri", "parasetamol", "overdosis", "asi", "subkutan", "bayi", "tangan", "skin", "shock", "toxic", "mendadak", "gelisah", "fenomena", "kongenital", "maligna", "spinalis", "kronis", "infeksi", "tanpa", "dengan", "komplikasi", "lain", "lainnya", "pada", "anak", "dewasa", "umum", "tidak", "lokasi", "spesifik", "acute", "chronic", "disease", "infection", "syndrome", "disorder", "without", "complication", "unspecified", "specified", "other", "status", "type", "tipe", "primer", "sekunder", "adult", "child", "fever", "signs", "warning", "human", "virus", "organism", "origin", "site", "acquired", "upper", "lower", "tract", "essential", "primary", "secondary", "mild", "moderate", "severe", "recurrent", "bacterial", "viral", "elsewhere", "classified", "presumed", "nos", "nec"].map(spell));
+const GENERIC = new Set(["diabetes", "melitus", "mekanik", "persalinan", "preterm", "ruptur", "pelvis", "gigitan", "janin", "gawat", "terganggu", "waktu", "lewat", "ganda", "pusat", "tali", "dalam", "bahu", "kulit", "basal", "plasenta", "solusio", "ganas", "pleura", "chest", "sendi", "skuamosa", "uteri", "parasetamol", "overdosis", "asi", "subkutan", "bayi", "tangan", "skin", "shock", "toxic", "mendadak", "gelisah", "fenomena", "kongenital", "maligna", "spinalis", "kronis", "infeksi", "tanpa", "dengan", "komplikasi", "lain", "lainnya", "pada", "anak", "dewasa", "umum", "tidak", "lokasi", "spesifik", "acute", "chronic", "disease", "infection", "syndrome", "disorder", "without", "complication", "unspecified", "specified", "other", "status", "type", "tipe", "primer", "sekunder", "adult", "child", "fever", "signs", "warning", "human", "virus", "organism", "origin", "site", "acquired", "upper", "lower", "tract", "essential", "primary", "secondary", "mild", "moderate", "severe", "recurrent", "bacterial", "viral", "elsewhere", "classified", "presumed", "nos", "nec"].map(spell));
 // The distinctive words of the diagnosis label and of the TheOracle catalog names for its code.
 // Short capitals such as HIV count too, but not Roman numerals (stage II) or the words of a label written all in capitals.
 // ICD-10 2010 (the BPJS list) codes haemorrhoids I84; the catalog uses the later K64. Guidelines write ODHA (orang dengan HIV/AIDS) for HIV,
@@ -616,7 +616,7 @@ const CHILD_WORDS = /\b(?:(?:anak){1,2}|kanak|balita|remaja|adoles\p{L}*|pa?edia
 const NEWBORN_WORDS = /\b(?:neonat\p{L}*|BBLR|(?:bayi|berat|lahir)\b.*\b(?:lahir|prematur|preterm|minggu))(?!\p{L})/iu;
 const INFANT_WORDS = /\b(?:bayi|infants?)(?!\p{L})/iu;
 // A `populasi` that is only an age: "1-3 tahun", "Usia 6-11 bulan", "Umur < 12 bulan". A lower limit alone ("> 5 tahun") serves adults too.
-const CHILD_AGES = /(?:^|\b(?:usia|umur)\s*)(?:(?:<|kurang dari)\s*|\d+\s*[-–]\s*)(?:(?:1[0-8]|\d)\s*(?:tahun|thn?)|\d+\s*bulan)\s*$/iu;
+const CHILD_AGES = /(?:^|\b(?:usia|umur)\s*)(?:(?:<|kurang dari)\s*|\d+\s*(?:(?:tahun|bulan|minggu|hari)\s*)?[-–]\s*[<≤]?\s*)(?:(?:1[0-8]|\d)\s*(?:tahun|thn?)|\d+\s*bulan)\s*$/iu;
 const ageGroup = (text: string): AgeGroup | undefined => {
   const young = CHILD_WORDS.test(text) || CHILD_AGES.test(text) ? "child" : NEWBORN_WORDS.test(text) ? "newborn" : INFANT_WORDS.test(text) ? "infant" : undefined;
   return ADULT_WORDS.test(text) ? young || /\batau\b/i.test(text) ? undefined : "adult" : young;
@@ -626,11 +626,37 @@ const forAge = (text: string, age: number) => { const group = ageGroup(text); re
 // A title for infants ("Kolestasis pada Bayi") names whom the disease starts in and may also dose older children, so it serves every child.
 const titleForAge = (title: string, age: number) => forAge(title, age) || (age < 18 && ageGroup(title) === "infant");
 const POPULATION = /; populasi: ([^;]*)/i;
+// The ages a `populasi` states for children, in years: "anak umur 6 tahun atau lebih", "1-3 tahun", "anak sampai umur 1 tahun". Read only where the
+// text is about a person's age ("pasca infark > 1 tahun" is not) and denies nothing; "remaja" alone starts at ten.
+const AGE_SAID = /\b(?:usia|umur|berusia|berumur|anak|balita|bayi|remaja)\b|^\s*(?:[<>≤≥]=?\s*)?\d/iu;
+const AGE_LIMIT = /(?:(<|≤|kurang dari|di\s?bawah|sampai(?: dengan)?|hingga|maksimal)|(>|≥|lebih dari|di\s?atas|minimal|mulai))?=?\s*(?:(?:usia|umur)\s*)?(\d+(?:[.,]\d+)?)(?:\s*(tahun|thn?|bulan|bln|hari|minggu)(?=\s*(?:[-–]|hingga|sampai|s\/d)))?(?:\s*(?:[-–]|hingga|sampai|s\/d)\s*[<≤]?\s*(\d+(?:[.,]\d+)?))?\s*(tahun|thn?|bulan|bln)\b(?:\s*(ke atas|atau lebih|ke bawah|atau kurang))?/giu;
+// A weight the line starts at ("anak, berat > 40 kg") is beyond a child under five when it is above WHO's +3 SD weight for the end of that year of
+// age (Child Growth Standards, the higher of boys and girls). Other weights are not checked: the case has none to compare.
+const HEAVIEST = [13.3, 17.1, 21, 25.2, 29.5];
+const FROM_WEIGHT = /(?:(?:>|≥|lebih dari|di\s?atas|minimal)=?\s*)?(\d+(?:[.,]\d+)?)\s*(?:(?:kg\s*)?[-–]\s*[<≤]?\s*\d+(?:[.,]\d+)?\s*kg\b|kg\b)(?:\s*(?:ke atas|atau lebih))?/giu;
+const tooHeavy = (group: string, age: number) => {
+  const from = [...group.matchAll(FROM_WEIGHT)].filter(m => /^(?:>|≥|lebih|di|minimal)|[-–]|atas$|lebih$/i.test(m[0])).map(m => Number(m[1].replace(",", ".")));
+  return age < 5 && from.length > 0 && from.every(kg => kg > HEAVIEST[Math.floor(age)]);
+};
+const fitsStatedAge = (group: string, age: number) => {
+  if (tooHeavy(group, age)) return false;
+  if (age >= 18 || !AGE_SAID.test(group) || /\b(?:tidak|bukan|jangan|kontra\p{L}*)(?!\p{L})/iu.test(group)) return true;
+  if (/\bremaja\b/i.test(group) && !/\b(?:anak|balita|bayi)\b/i.test(group) && age < 10) return false;
+  const number = (value: string) => Number(value.replace(",", "."));
+  const limits = [...group.matchAll(AGE_LIMIT)].map(([, below, above, first, firstUnit, last, unit, after]) => {
+    const years = (name: string) => /^h/i.test(name) ? 1 / 365 : /^m/i.test(name) ? 7 / 365 : /^b/i.test(name) ? 1 / 12 : 1;
+    const year = years(unit);
+    if (last) return age >= number(first) * years(firstUnit ?? unit) && age < (number(last) + 1) * year;
+    if (below || /bawah|kurang/i.test(after ?? "")) return /^(?:<|kurang|di)/i.test(below ?? "") ? age < number(first) * year : age <= number(first) * year;
+    return above || after ? age >= number(first) * year : true;
+  });
+  return !limits.length || limits.some(Boolean);
+};
 // A line a child may take from an entry written for no stated age: it names children without a denial.
 const servesChild = (line: string) => (CHILD_WORDS.test(line) || INFANT_WORDS.test(line)) && !/\b(?:tidak|bukan|jangan|kontra\p{L}*)(?!\p{L})/iu.test(line);
 /** What an SSOT passage states for a patient of this age. `childOnly`: the diagnosis has a children's entry of its own and this is not it. */
 const linesForAge = (text: string, age: number, childOnly: boolean) => text.split(/(?=- obat: |## )/).map(line => line.startsWith("- obat: ")
-  ? forAge(POPULATION.exec(line)?.[1].trim() ?? "", age) && (!childOnly || servesChild(line)) ? line : " "
+  ? forAge(POPULATION.exec(line)?.[1].trim() ?? "", age) && fitsStatedAge(POPULATION.exec(line)?.[1].trim() ?? "", age) && (!childOnly || servesChild(line)) ? line : " "
   : childOnly ? " " : line).join("");
 
 // "400 mg dosis tunggal (dewasa dan anak usia > 2 tahun)": a quote that gives one dose to both, whatever `populasi` kept of it.
@@ -640,7 +666,7 @@ const BOTH_AGES = /\bdewasa\s*(?:dan|atau|maupun|serta|\/)\s*anak|\banak(?:\s*-?
 const statedLines = (text: string, age: number, fitting: boolean) => text.split(/(?=- obat: |## )/).filter(line => {
   const group = POPULATION.exec(line)?.[1].trim() ?? "";
   const both = (ADULT_WORDS.test(group) && !ageGroup(group)) || (BOTH_AGES.test(line) && (line.match(/dewasa/gi) ?? []).length <= (ADULT_WORDS.test(group) ? 2 : 1));
-  return line.startsWith("- obat: ") && group && (fitting ? both || (ageGroup(group) !== undefined && forAge(group, age)) : ageGroup(group) === "adult");
+  return line.startsWith("- obat: ") && group && (fitting ? fitsStatedAge(group, age) && (both || (ageGroup(group) !== undefined && forAge(group, age))) : ageGroup(group) === "adult");
 }).map(line => line.replace(/; kutipan: [\s\S]*/i, " ")).join(" ");
 
 export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, diagnosis: { icd10: string; label: string } | undefined, ageYears?: number | null): { therapy: AadiTherapy | undefined; report: EvidenceGateReport } {
