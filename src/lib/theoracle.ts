@@ -13,7 +13,7 @@ export type CatalogueEntry = Pick<Disease, "id" | "nama" | "kode" | "kategori">;
 export interface CatalogueMeta { version: string; sample: boolean; declaredCategories: number }
 
 // The provenance of the real catalogue file: its SHA-256 identifies the reviewed version a draft cites.
-export const theOracleSource = { file: "oracle/sentrapedia.json", hash: "3095458a092cb7eda552da0b23be12a7cc6362ac295db3f7809b7a3c569506a3" } as const;
+export const theOracleSource = { file: "oracle/sentrapedia.json", hash: "d04c77188a1591c79ffc012407f4042b036aeb4677f76a0b28e252ede559842b" } as const;
 
 let index: readonly CatalogueEntry[] = [];
 let meta: CatalogueMeta | null = null;

@@ -821,3 +821,13 @@ describe("a child's entry in the catalogue", () => {
   it("does not make the disease's own name a common word", () => expect(status([...adult, ["Pneumonia pada Anak", "J18"]])).toBe("verified"));
   it("counts when no other entry shares its category", () => expect(status([...adult, ["Pneumonia pada Anak", "P23"]])).toBe("doseRemoved"));
 });
+
+describe("everyday words in a catalogue name", () => {
+  it("do not make a passage about that disease", () => {
+    const before = [...catalogueIndex()], meta = catalogueMeta(), zygomycosis = { icd10: "B46.8", label: "Zigomikosis Subkutan" };
+    setCatalogueIndex([{ id: 1, nama: "Zigomikosis Subkutan", kode: "B46.8", kategori: "Uji" }] as Parameters<typeof setCatalogueIndex>[0], meta!);
+    const status = (text: string) => gateTherapy({ ...therapy([drug("Adrenalin", "1x0,3mg")]), forDiagnosis: zygomycosis }, bundle({ title: "pedoman.pdf", text }), zygomycosis).report.drugs[0].status;
+    try { expect([status("Adrenalin 0,3 mg subkutan."), status("Zigomikosis: adrenalin 0,3 mg.")]).toEqual(["doseRemoved", "verified"]); }
+    finally { setCatalogueIndex(before as Parameters<typeof setCatalogueIndex>[0], meta!); }
+  });
+});
