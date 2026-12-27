@@ -86,6 +86,14 @@ export function caseMismatch(typed: Partial<CaseFields>, known: KnownCase): "sex
   return a !== undefined && b !== undefined && Math.abs(a - b) > 1 ? "age" : null;
 }
 
+/** The case an encounter already holds, for a mode sent without new text ("Catatan Klinis" right after an analysis): the
+ *  newest text that says who the patient is, plus what was typed after it. Repeats are left out. */
+export function encounterCase(encounter?: Pick<Encounter, "messages">): string {
+  const typed = [...new Set((encounter?.messages ?? []).filter((message) => message.role === "user").map((message) => message.content.trim()).filter(Boolean))];
+  const start = typed.findLastIndex((text) => { const { age, sex } = readCaseFields(text); return Boolean(age || sex); });
+  return typed.slice(Math.max(start, 0)).join("\n");
+}
+
 export function composerCase(prompt: string, context: string, patient?: Pick<Patient, "age" | "sex" | "notes"> & Partial<Pick<Patient, "name" | "id">>, fields?: CaseFields) {
   const data = emptyCase();
   data.chiefComplaint = prompt.trim();

@@ -1,7 +1,7 @@
 import type { Patient } from "./workspace";
 import { structureNote, type NoteField } from "./note-structure";
 import { missingField, missingFieldEnglish } from "./clinical-templates";
-import { examTables, normalExam, rowLabel, templateNote } from "./normal-exam";
+import { bodySizeWords, examTables, normalExam, rowLabel, templateNote } from "./normal-exam";
 import type { CaseFields } from "./aadi/composer";
 
 export const modeIds = ["question", "ddx", "ap", "clinic", "hpi", "telephone", "chronic", "handoff", "tasks", "avs", "education", "referral", "authorization", "scribe", "workup", "refer", "monitoring", "icd10"] as const;
@@ -34,17 +34,18 @@ export interface DraftInput { mode: ModeId; prompt: string; context: string; spe
 // The labels readCaseFields (aadi/composer.ts) reads: sex words, an age in years, and labelled vital signs.
 const demographicWords = [/\b(?:laki-laki|laki laki|lelaki|pria|perempuan|wanita)\b/gi, /\b(?:usia|umur)\s*:?\s*\d{1,3}(?:\s*(?:tahun|thn|th))?\b/gi, /(?<!\b(?:sejak|selama|sudah|lebih|kurang|hampir)\s+)\b\d{1,3}\s*(?:tahun|thn|th|yo)\b(?!\s+(?:lalu|yang lalu|terakhir))/gi];
 const vitalWords = [/\b(?:TD|tekanan darah|tensi|BP)\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}(?:\s*mmHg)?/gi, /(?:\b(?:nadi|HR|frekuensi nadi)|\bN)\s*[:=]?\s*\d{2,3}(?:\s*(?:x\/?\s*(?:mnt|menit)|\/\s*(?:mnt|menit)))?(?![\d/]|\s*(?:hari|jam|minggu|bulan|tahun))/gi, /(?:\b(?:suhu|temp)|\b[ST])\s*[:=]?\s*\d{2}(?:[.,]\d)?(?:\s*°?\s*C\b)?(?![\d/]|\s*(?:hari|jam|minggu|bulan|tahun))/gi, /\b(?:RR|frekuensi napas|respirasi)\s*[:=]?\s*\d{1,2}(?:\s*x\/?\s*(?:mnt|menit))?/gi, /\b(?:SpO2|SpO₂|saturasi|sat)\s*[:=]?\s*\d{2,3}\s*%?/gi];
-function complaintOnly(text: string, drop: { demographics: boolean; vitals: boolean }): string {
-  const words = [...(drop.demographics ? demographicWords : []), ...(drop.vitals ? vitalWords : [])];
-  const left = words.reduce((rest, pattern) => rest.replace(pattern, ""), text).split("\n").map(line => line.replace(/\s*([,;])(?:\s*[,;])+/g, "$1").replace(/^[\s,;.]+|[\s,;]+$/g, "").replace(/\s{2,}/g, " ")).filter(Boolean).join("\n");
+function complaintOnly(text: string, drop: { demographics: boolean; vitals: boolean; body?: boolean }): string {
+  const words = [...(drop.demographics ? demographicWords : []), ...(drop.vitals ? vitalWords : []), ...(drop.body ? bodySizeWords.map(([, pattern]) => new RegExp(pattern, "gi")) : [])];
+  const left = words.reduce((rest, pattern) => rest.replace(pattern, ""), text).split("\n").map(line => line.replace(/\s*[,;.](?:\s*[,;.])+/g, run => run.includes(".") ? "." : run.trim()[0]).replace(/^[\s,;.]+|[\s,;]+$/g, "").replace(/\s{2,}/g, " ")).filter(Boolean).join("\n");
   return left ? left.charAt(0).toUpperCase() + left.slice(1) : text;
 }
 
 // "demam 3 hari, nyeri kepala" reads "Demam sejak 3 hari disertai nyeri kepala.": a symptom with a duration takes "sejak",
 // the rest follow "disertai". A leading "Laki-laki 45 tahun" the patient line could not take stays in front, unchanged.
-// Text on several lines stays as written.
+// Text on several lines, or in more than one sentence, stays as written: joining it would break those sentences.
 function complaintSentence(text: string): string {
   if (text.includes("\n")) return text;
+  if (/[.!?]\s+\S/.test(text)) return /[.!?]$/.test(text) ? text : `${text}.`;
   const all = text.split(/\s*,\s*/).filter(Boolean);
   const lead = all.length > 1 && /^(?:laki-laki|perempuan|pria|wanita|anak|bayi|usia|umur)\b/i.test(all[0]) ? `${all.shift()}, ` : "";
   const parts = all.map((part) => /\b(?:sejak|selama)\s+\d/i.test(part) ? part : part.replace(/^(.+?)\s+(\d+\s*(?:jam|hari|minggu|bulan|tahun))$/i, "$1 sejak $2"));
@@ -52,6 +53,11 @@ function complaintSentence(text: string): string {
   const first = lead ? parts[0].charAt(0).toLowerCase() + parts[0].slice(1) : parts[0];
   const joined = lead + (rest.length ? `${first} disertai ${rest.length > 1 ? `${rest.slice(0, -1).join(", ")} dan ${rest[rest.length - 1]}` : rest[0]}` : first);
   return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}${/[.!?]$/.test(joined) ? "" : "."}`;
+}
+// What free text says about allergies ("tidak ada alergi obat"), as typed, so the note does not list it as not filled in.
+function allergyStatement(text: string): string {
+  const said = /\b(?:(?:tidak ada|tidak punya|tanpa|ada|punya|riwayat)\s+)+alergi\b[^,.;\n]*/i.exec(text)?.[0].trim();
+  return said ? `${said.charAt(0).toUpperCase()}${said.slice(1)}.` : "";
 }
 const missingNames: Record<string, string> = { "Keluhan Utama": "Keluhan utama", "Riwayat Penyakit": "Riwayat penyakit", "Riwayat Pengobatan / Alergi": "Riwayat pengobatan dan alergi", "Pemeriksaan Fisik": "Pemeriksaan fisik", Assessment: "Assessment / Diagnosis", "Tata Laksana": "Tata laksana", "Onset dan Durasi": "Onset dan durasi", "Lokasi / Sifat / Derajat": "Lokasi, sifat, dan derajat", "Gejala Penyerta": "Gejala penyerta", "Faktor Pemberat / Peringan": "Faktor pemberat dan peringan", "Negatif Pertinen": "Negatif pertinen" };
 
@@ -267,9 +273,9 @@ export function createDraft(input: DraftInput): string {
   if (input.mode === "clinic" && id) {
     const complaint = note.recognized ? field(["concern"]) : exam?.labelled ? exam.rest : prompt;
     const filled: [string, string][] = [
-      ["Keluhan Utama", complaint && complaintSentence(complaintOnly(complaint, { demographics: !!(age || sexText), vitals: !!exam }))],
+      ["Keluhan Utama", complaint && complaintSentence(complaintOnly(complaint, { demographics: !!(age || sexText), vitals: !!exam, body: !!exam }))],
       ["Riwayat Penyakit", field(["history"]) || note.patientStatements || ""],
-      ["Riwayat Pengobatan / Alergi", field(["background", "medications", "allergies"])],
+      ["Riwayat Pengobatan / Alergi", field(["background", "medications", "allergies"]) || (note.recognized ? "" : allergyStatement(prompt))],
       ["Pemeriksaan Fisik", exam ? examTables(exam.rows, exam.extra, exam.adult) : field(["examination"])],
       ["Assessment", field(["assessment"])],
       ["Tata Laksana", field(["plan", "followup"])],

@@ -141,6 +141,20 @@ describe("the local SOAP draft", () => {
     expect(text).toContain("## Teks sumber (verbatim)\nDemam 3 hari, laki-laki 4 tahun\nTenggorok: faring hiperemis (+)");
   });
 
+  // Beta check, 2026-12-28: a case typed in full sentences came out as "Tidak ada alergi obat. dan . Nyeri tekan".
+  it("keeps full sentences whole and files the weight and the allergy statement", () => {
+    const text = draft("Laki-laki 34 tahun, BB 65 kg, demam 5 hari naik turun, lidah kotor. Tidak ada batuk. Tidak ada alergi obat. TD 120/80, nadi 84, RR 20, suhu 38,9, SpO2 98%. Nyeri tekan epigastrium ringan.");
+    expect(section(text, "Keluhan Utama")).toBe("Demam 5 hari naik turun, lidah kotor. Tidak ada batuk. Tidak ada alergi obat. Nyeri tekan epigastrium ringan.");
+    expect(section(text, "Riwayat Pengobatan / Alergi")).toBe("Tidak ada alergi obat.");
+    expect(section(text, "Pemeriksaan Fisik")).toContain("| **Berat badan** | 65 kg |");
+    expect(section(text, "Kelengkapan Dokumentasi")).not.toContain("alergi");
+  });
+  it("reads weight and height only as measurements, never tuberculosis or a weight change", () => {
+    expect(line("Perempuan 30 tahun, BB 50 kg, TB 160 cm, batuk", "IMT")).toBe("IMT: 19,5 kg/m²");
+    expect(line("Perempuan 30 tahun, riwayat TB 2 tahun lalu, BB turun 5 kg", "Berat badan")).toBeUndefined();
+    expect(line("Perempuan 30 tahun, riwayat TB 2 tahun lalu, BB turun 5 kg", "Tinggi badan / panjang badan")).toBeUndefined();
+  });
+
   // Gaffer, 2026-10-21 ("Catatan Klinis / REFORMAT"): his pasted note, line for line.
   it("writes the clinical note in Gaffer's format", () => {
     expect(draft("Laki-laki 40 tahun demam 3 hari, nyeri kepala, TD 120/80, N 96, S 38,6")).toBe([

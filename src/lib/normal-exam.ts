@@ -100,6 +100,13 @@ const measured: [string, keyof CaseFields][] = [["vitals.bp", "bp"], ["vitals.hr
 const decimal = (value: string | undefined) => { const found = value && /\d+(?:[.,]\d+)?/.exec(value)?.[0]; return found ? Number(found.replace(",", ".")) : undefined; };
 const comma = (value: number) => String(value).replace(".", ",");
 
+/** Weight and height written inside a sentence ("BB 65 kg", "TB 170 cm"). The unit is required, so "TB" for tuberculosis
+ *  never counts, and neither does a change in weight ("BB turun 5 kg", "BB 5 kg turun"). */
+export const bodySizeWords: [id: string, pattern: string][] = [
+  ["anthro.weight", String.raw`\b(?:BB|berat badan)\s*[:=]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*kg\b(?!\s*(?:turun|naik))`],
+  ["anthro.height", String.raw`\b(?:TB|tinggi badan)\s*[:=]?\s*(\d{2,3}(?:[.,]\d)?)\s*cm\b`],
+];
+
 /** What the doctor typed for each line (labelled lines, then the strip's vitals), the lines consumed, and the exam text. */
 function readExam(text: string, fields: Partial<CaseFields>, patient: ExamPatient) {
   const typed = new Map<string, string>(), stray: string[] = [], consumed = new Set<number>();
@@ -118,6 +125,7 @@ function readExam(text: string, fields: Partial<CaseFields>, patient: ExamPatien
     typed.set(line.id, typed.has(line.id) ? `${typed.get(line.id)}; ${value}` : value);
   });
   for (const [id, field] of measured) { const value = fields[field]?.trim(); if (value && !typed.has(id)) typed.set(id, value); }
+  for (const [id, pattern] of bodySizeWords) { const value = new RegExp(pattern, "i").exec(text)?.[1]; if (value && !typed.has(id)) typed.set(id, value); }
   const note = structureNote(text);
   const rest = text.split(/\r?\n/).filter((_, index) => !consumed.has(index)).join("\n").trim();
   // Fully unlabelled text cannot be told apart from the exam, so all of it guards against a contradicting default.

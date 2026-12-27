@@ -24,7 +24,7 @@ import { KnowledgeDialog } from "./knowledge-dialog";
 import { diagnosisContent, aadiMessage, hasAadiSource, pcareCopies } from "../lib/aadi/presentation";
 import { copyPaneText, paneDocuments } from "../lib/document-pane";
 import type { AadiAnalysis } from "../lib/aadi/contract";
-import { caseMismatch, composerCase, composerUsesAadi, composerAadiMessages, emptyCaseFields, knownCaseFields, readCaseFields, type CaseFields } from "../lib/aadi/composer";
+import { caseMismatch, composerCase, composerUsesAadi, composerAadiMessages, emptyCaseFields, encounterCase, knownCaseFields, readCaseFields } from "../lib/aadi/composer";
 import { AadiRequestError, requestAadiAnalysis } from "../lib/aadi/client";
 import type { StageEvent } from "../lib/aadi/stage-stream";
 import { smooth } from "./smooth";
@@ -67,9 +67,6 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
   const [mode, setMode] = useState<ModeId>("question");
   const [templateKey, setTemplateKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // The analysis case strip: values read from the text refill as the text changes, until the doctor edits that field.
-  const [caseFields, setCaseFields] = useState<CaseFields>(emptyCaseFields);
-  const resetCaseFields = useCallback(() => setCaseFields(emptyCaseFields()), []);
   const [analysisError, setAnalysisError] = useState("");
   // TheOracle found no passage relevant enough to the case: shown as "no evidence", not as a service failure.
   const [analysisNoMatch, setAnalysisNoMatch] = useState(false);
@@ -145,17 +142,14 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
     if (compact) closeDialog();
     else smooth(() => setPane({ open: false }));
   }
-  function selectEncounter(id: string) { dispatch({ type: "encounter.select", id }); setPrompt(""); resetCaseFields(); changeMode("question"); if (mobile) setMobileNavOpen(false); closeDialog(); }
+  function selectEncounter(id: string) { dispatch({ type: "encounter.select", id }); setPrompt(""); changeMode("question"); if (mobile) setMobileNavOpen(false); closeDialog(); }
   function startNew(patientId?: string) {
     if (patientId) dispatch({ type: "encounter.add", encounter: newEncounter(patientId) }); else dispatch({ type: "encounter.select", id: null });
-    setPrompt(""); resetCaseFields(); changeMode("question"); if (mobile) setMobileNavOpen(false);
+    setPrompt(""); changeMode("question"); if (mobile) setMobileNavOpen(false);
   }
   function savePatient(p: Patient) { const exists = state.patients.some((item) => item.id === p.id); dispatch({ type: exists ? "patient.edit" : "patient.add", patient: p }); if (!exists) { dispatch({ type: "encounter.add", encounter: newEncounter(p.id) }); setPrompt(""); } closeDialog(); notify(exists ? "Detail Pasien tersimpan." : "Pasien dibuat. Encounter pertama siap digunakan."); }
   function updatePrompt(value: string) {
     setPrompt(value); setAnalysisError(""); setHeld(null);
-    // Glass's composer is one text box (Gaffer, 2026-11-04): age, sex and vitals are read from the text, never edited apart.
-    const found = readCaseFields(value);
-    setCaseFields({ ...emptyCaseFields(), ...found });
   }
   // A failed analysis can still become the local SOAP note (Puskesmas flow, decision 3): offered next to "Coba lagi",
   // never automatic; the draft's source records why AADI did not answer.
@@ -163,8 +157,6 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
     if (!prompt.trim() || busy) return;
     const reason = analysisError; setAnalysisError(""); setAnalysisNoMatch(false);
     generate(prompt, "clinic", false, true, reason, { confirmed: true, fresh: failedIntoNew.current });
-    // Like an answered analysis, the next case starts with an empty strip.
-    resetCaseFields();
     notify("Draf SOAP lokal disusun tanpa analisis AADI. Lengkapi dan verifikasi oleh klinisi.");
   }
   async function analyzeMain(text: string, selectedMode: ModeId, current: Encounter, isNew: boolean, casePatient?: Patient) {
@@ -176,7 +168,8 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
     const finish = () => { if (isCurrentRequest(controller)) { clearRequest(); setBusy(false); setPendingQuestion(null); setQueuePosition(null); setStages([]); pendingText.current = null; } };
     let arriving = false;
     try {
-      const analysis = await requestAadiAnalysis(composerCase(text, current.context, casePatient, caseFields), { ...requestOptions(controller), onStage: event => { if (isCurrentRequest(controller)) setStages(list => [...list, event]); } });
+      // The composer is one text box (Gaffer, 2026-11-04): age, sex and vitals are read from the text that is sent.
+      const analysis = await requestAadiAnalysis(composerCase(text, current.context, casePatient, { ...emptyCaseFields(), ...readCaseFields(text) }), { ...requestOptions(controller), onStage: event => { if (isCurrentRequest(controller)) setStages(list => [...list, event]); } });
       if (controller.signal.aborted || !isCurrentRequest(controller)) return;
       // The wait card leaves and the answer (with its document pane) arrives in one cross-fade, so the chat column's
       // change of width reads as one soft step instead of a jump. A cancel in the frame before the fade still wins.
@@ -185,7 +178,6 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
         if (controller.signal.aborted || !isCurrentRequest(controller)) return;
         if (isNew) dispatch({ type: "encounter.add", encounter: { ...current, title: text.trim().slice(0, 48) } });
         dispatch({ type: "message.add", encounterId: current.id, messages: composerAadiMessages(analysis, text, selectedMode, state.reviewDefaults) });
-        resetCaseFields();
         dispatch({ type: "encounter.select", id: current.id });
         finish();
       }, "arrive");
@@ -197,8 +189,10 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
   }
   // confirmed: the doctor already chose where a mismatching case goes; fresh: it starts its own encounter, without a patient.
   function generate(typed = prompt, selectedMode = mode, useTemplate = true, local = false, fallback?: string, { confirmed = false, fresh = false } = {}) {
-    const text = stripOpening(typed);
-    if (busy || hasRequest() || !text) return;
+    if (busy || hasRequest()) return;
+    // A mode chosen without new text works on the case this encounter already holds; without one the doctor is told so.
+    const text = stripOpening(typed) || encounterCase(encounter);
+    if (!text) { notify("Tulis kasusnya terlebih dahulu, lalu kirim.", "error"); return; }
     const target = fresh ? undefined : encounter, targetPatient = fresh ? undefined : patient;
     if (!confirmed && target?.messages.length && caseMismatch(readCaseFields(text), knownCaseFields(target, targetPatient))) { setHeld({ encounterId: target.id, text, mode: selectedMode, useTemplate, local, fallback }); setPrompt(text); return; }
     setHeld(null);
@@ -243,7 +237,7 @@ function WorkspaceState({ principalId, onSignOut, userButton }: { principalId: s
     setReport({ encounterId, messageId: null });
     setPane({ activeId });
   }} overview={<EncounterOverview state={state} encounter={encounter} patient={patient} {...overviewActions}/>} tools={paneTools} onClose={closePane} dispatch={dispatch} onToast={notify} drafts={drafts} onDraft={setDraft}/>;
-  const composerProps: ComponentProps<typeof Composer> = { prompt, onPrompt: updatePrompt, mode, onMode: changeMode, settings: state.settings, onModel: (model) => dispatch({ type: "settings.save", settings: { ...state.settings, model } }), context, onContext: () => openDialog("context"), onScribe: () => openDialog("scribe"), encounter, patientName: patient?.name, templates: state.templates ?? [], favorites: state.favorites ?? [], templateKey, onTemplate: chooseTemplate, onSubmit: () => generate(), busy, aadiEnabled: composerUsesAadi(mode, !!selectedTemplate), analysisError, analysisNoMatch, onCancelAnalysis: cancelAnalysis, onFallback: fallbackDraft,
+  const composerProps: ComponentProps<typeof Composer> = { prompt, onPrompt: updatePrompt, mode, onMode: changeMode, settings: state.settings, onModel: (model) => dispatch({ type: "settings.save", settings: { ...state.settings, model } }), context, onContext: () => openDialog("context"), onScribe: () => openDialog("scribe"), encounter, patientName: patient?.name, templates: state.templates ?? [], favorites: state.favorites ?? [], templateKey, onTemplate: chooseTemplate, onSubmit: () => generate(), reusesCase: !busy && !!prompt.trim() && !stripOpening(prompt) && !!encounterCase(encounter), busy, aadiEnabled: composerUsesAadi(mode, !!selectedTemplate), analysisError, analysisNoMatch, onCancelAnalysis: cancelAnalysis, onFallback: fallbackDraft,
     mismatch: heldHere && { onNew: () => generate(heldHere.text, heldHere.mode, heldHere.useTemplate, heldHere.local, heldHere.fallback, { confirmed: true, fresh: true }), onKeep: () => generate(heldHere.text, heldHere.mode, heldHere.useTemplate, heldHere.local, heldHere.fallback, { confirmed: true }) } };
 
   if (restoring) return <main className="system-loading" aria-busy="true"><PixelLoader label="Sedang membuka workspace…"/><p>Membuka workspace…</p></main>;
