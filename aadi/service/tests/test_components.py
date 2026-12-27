@@ -30,6 +30,7 @@ from service.postchecks import (
     incompatible_rule,
     normalize_code,
     resolve_code,
+    stated_absences,
 )
 from service.prompts import (
     ASSESSMENT_INSTRUCTIONS,
@@ -375,3 +376,80 @@ def test_body_weight_reaches_the_model_only_when_given():
     first = case_text(case).splitlines()[0]
     assert first.endswith("; weight: 12.5 kg")
     assert case_text(case).replace("; weight: 12.5 kg", "") == without
+
+
+TYPHOID = (
+    "Laki-laki 34 tahun, BB 65 kg, demam 5 hari naik terutama sore, nyeri kepala, mual, sulit BAB. Tidak ada alergi obat. "
+    "TD 110/70, nadi 84, suhu 38,9, RR 20, SpO2 98%. Lidah kotor.\nTemuan tambahan: trombosit 90.000, leukosit 3.200."
+)
+
+
+def _checked(item: str, complaint: str = TYPHOID, **case) -> tuple[list[str], list[str]]:
+    case = {"chiefComplaint": complaint, "vitals": {}, **case}
+    evidence, unstated = stated_absences([{"icd10": "A91", "supporting": ["Demam 5 hari"], "opposing": [item]}], case)
+    assert evidence[0]["supporting"] == ["Demam 5 hari"]
+    return evidence[0]["opposing"], unstated
+
+
+@pytest.mark.parametrize(
+    ("item", "kept", "unstated"),
+    [
+        # The beta draft of 2026-12-28.
+        ("Tidak ada manifestasi perdarahan spontan", [], ["manifestasi perdarahan spontan"]),
+        ("Tidak ada ruam", [], ["ruam"]),
+        ("Tidak batuk", [], ["batuk"]),
+        ("Perdarahan gusi (-)", [], ["Perdarahan gusi"]),
+        ("Uji torniket negatif", [], ["Uji torniket"]),
+        ("Demam 5 hari tanpa batuk", ["Demam 5 hari"], ["batuk"]),
+        ("Tidak ada alergi, ruam", ["Tidak ada alergi"], ["ruam"]),
+    ],
+)
+def test_an_absence_the_case_never_states_leaves_the_evidence(item, kept, unstated):
+    assert _checked(item) == (kept, unstated)
+
+
+@pytest.mark.parametrize(
+    ("item", "complaint", "case"),
+    [
+        ("Tidak ada riwayat alergi", TYPHOID, {}),
+        ("Trombosit 90.000", TYPHOID, {}),
+        ("Tidak ada leukositosis", TYPHOID, {}),
+        ("Tidak ada data riwayat perjalanan", TYPHOID, {}),
+        ("Tidak bisa BAB", TYPHOID, {}),
+        ("TD stabil 110/70", TYPHOID, {}),
+        ("Tidak ada tanda syok", "Demam 5 hari", {"vitals": {"systolic": 110, "diastolic": 70}}),
+        ("Tidak ada demam", "Batuk 3 hari", {"vitals": {"temperature": 36.7}}),
+        ("Tidak ada sesak napas", "Demam 3 hari. Tidak ada batuk, pilek, sesak", {}),
+        ("Tidak ada perdarahan gusi", "Demam 3 hari, tidak ada gusi berdarah", {}),
+        ("Tidak ada nyeri dada", "Batuk 3 hari, nyeri dada disangkal", {}),
+        ("Tidak ada ruam", "Demam 3 hari, ruam (-)", {}),
+        ("Tidak ada ruam", "Demam 3 hari", {"physicalExam": ["Ruam: TIDAK DITEMUKAN"]}),
+        ("Tidak ada muntah", "Demam 3 hari", {"anamnesis": {"qa": [{"question": "Apakah ada muntah?", "answer": "Tidak"}]}}),
+        ("Uji torniket negatif", "Demam 3 hari", {"results": [{"name": "Uji torniket", "value": "negatif"}]}),
+        ("Tidak ada diare", "Demam 3 hari, BAB normal", {}),
+        ("Tidak ada batuk darah", "Batuk 3 minggu. Batuk darah belum pernah", {}),
+        ("Tidak ada kejang", "Kejang tidak ada, demam 3 hari", {}),
+        ("Tidak ada penurunan kesadaran", "Demam 3 hari, compos mentis", {}),
+    ],
+)
+def test_an_absence_the_case_supports_stays(item, complaint, case):
+    assert _checked(item, complaint, **case) == ([item], [])
+
+
+def test_a_present_finding_does_not_support_its_absence():
+    assert _checked("Tidak ada muntah", "Demam 3 hari, muntah 4 kali") == ([], ["muntah"])
+
+
+def test_an_unstated_absence_becomes_missing_information_once():
+    if "A91" not in icd_codes():
+        pytest.skip("needs the full ICD-10 list")
+    dengue = {"icd10": "A91", "label": "Dengue haemorrhagic fever", "confidenceTier": "low"}
+    assessment = {
+        "differential": {"likely": [dengue], "alternatives": [], "cannotMiss": []},
+        "evidence": [{"icd10": "A91", "supporting": [], "opposing": ["Tidak ada perdarahan spontan", "Tidak ada ruam"]}],
+        "missingInformation": ["Riwayat perdarahan (gusi, hidung)"], "nextBestActions": [], "disposition": None, "unfilled": [],
+    }
+    fields, notes = apply(assessment, {"chiefComplaint": TYPHOID, "demographics": {"sex": "M"}, "facilityCapabilities": []})
+    assert fields["evidence"][0]["opposing"] == []
+    assert fields["missingInformation"] == ["Riwayat perdarahan (gusi, hidung)", "Belum tertulis di kasus: ruam"]
+    assert notes.count("evidence: removed an absence the case does not state") == 2
