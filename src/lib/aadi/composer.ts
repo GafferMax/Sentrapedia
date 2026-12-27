@@ -1,7 +1,7 @@
 import type { ModeId } from "../drafts";
 import { isSeedPatientNote, newId, type Encounter, type Message, type Patient } from "../workspace";
 import type { ReviewItem } from "../workflow";
-import { bodySizeWords } from "../normal-exam";
+import { bodySizeWords, toPresentValue } from "../normal-exam";
 import { emptyCase, type AadiAnalysis } from "./contract";
 import { aadiMessage } from "./presentation";
 
@@ -54,15 +54,15 @@ export function readCaseFields(text: string): Partial<CaseFields> {
   if (age !== undefined && ageOf(age) !== undefined) found.age = age;
   if (/\b(?:laki-laki|laki laki|lelaki|pria)\b/i.test(text)) found.sex = "M";
   else if (/\b(?:perempuan|wanita)\b/i.test(text)) found.sex = "F";
-  const bp = /\b(?:TD|tekanan darah|tensi|BP)\s*[:=]?\s*(\d{2,3}\s*\/\s*\d{2,3})/i.exec(text)?.[1].replace(/\s+/g, "");
+  const bp = new RegExp(String.raw`\b(?:TD|tekanan darah|tensi|BP)${toPresentValue}(\d{2,3}\s*\/\s*\d{2,3})`, "i").exec(text)?.[1].replace(/\s+/g, "");
   if (bp && bloodPressure(bp)) found.bp = bp;
   // A number followed by a time unit is a duration ("sesak napas 5 hari"), never a vital sign.
   const notDuration = String.raw`(?![\d/]|[.,]\d|\s*(?:hari|jam|minggu|bulan|tahun|thn))`;
   const vitals: [Exclude<CaseFieldKey, "age" | "sex" | "bp">, string][] = [
-    ["heartRate", String.raw`(?:\b(?:nadi|HR|frekuensi nadi)|\bN)\s*[:=]?\s*(\d{2,3})`],
-    ["temperature", String.raw`(?:\b(?:suhu|temp)|\b[ST])\s*[:=]?\s*(\d{2}(?:[.,]\d)?)`],
-    ["respiratoryRate", String.raw`\b(?:RR|frekuensi napas|respirasi)\s*[:=]?\s*(\d{1,2})`],
-    ["spo2", String.raw`\b(?:SpO2|SpO₂|saturasi|sat)\s*[:=]?\s*(\d{2,3})`],
+    ["heartRate", String.raw`(?:\b(?:nadi|HR|frekuensi nadi)|\bN)${toPresentValue}(\d{2,3})`],
+    ["temperature", String.raw`(?:\b(?:suhu|temp)|\b[ST])${toPresentValue}(\d{2}(?:[.,]\d)?)`],
+    ["respiratoryRate", String.raw`\b(?:RR|frekuensi napas|respirasi)${toPresentValue}(\d{1,2})`],
+    ["spo2", String.raw`\b(?:SpO2|SpO₂|saturasi|sat)${toPresentValue}(\d{2,3})`],
   ];
   for (const [key, pattern] of vitals) { const value = new RegExp(pattern + notDuration, "i").exec(text)?.[1]; if (value && vitalOf[key](value) !== undefined) found[key] = value; }
   return found;

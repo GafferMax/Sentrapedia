@@ -1,7 +1,7 @@
 import type { Patient } from "./workspace";
 import { structureNote, type NoteField } from "./note-structure";
 import { missingField, missingFieldEnglish } from "./clinical-templates";
-import { bodySizeWords, examTables, normalExam, rowLabel, templateNote } from "./normal-exam";
+import { bodySizeWords, examTables, normalExam, rowLabel, templateNote, toPresentValue } from "./normal-exam";
 import type { CaseFields } from "./aadi/composer";
 
 export const modeIds = ["question", "ddx", "ap", "clinic", "hpi", "telephone", "chronic", "handoff", "tasks", "avs", "education", "referral", "authorization", "scribe", "workup", "refer", "monitoring", "icd10"] as const;
@@ -33,7 +33,13 @@ export interface DraftInput { mode: ModeId; prompt: string; context: string; spe
 
 // The labels readCaseFields (aadi/composer.ts) reads: sex words, an age in years, and labelled vital signs.
 const demographicWords = [/\b(?:laki-laki|laki laki|lelaki|pria|perempuan|wanita)\b/gi, /\b(?:usia|umur)\s*:?\s*\d{1,3}(?:\s*(?:tahun|thn|th))?\b/gi, /(?<!\b(?:sejak|selama|sudah|lebih|kurang|hampir)\s+)\b\d{1,3}\s*(?:tahun|thn|th|yo)\b(?!\s+(?:lalu|yang lalu|terakhir))/gi];
-const vitalWords = [/\b(?:TD|tekanan darah|tensi|BP)\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}(?:\s*mmHg)?/gi, /(?:\b(?:nadi|HR|frekuensi nadi)|\bN)\s*[:=]?\s*\d{2,3}(?:\s*(?:x\/?\s*(?:mnt|menit)|\/\s*(?:mnt|menit)))?(?![\d/]|\s*(?:hari|jam|minggu|bulan|tahun))/gi, /(?:\b(?:suhu|temp)|\b[ST])\s*[:=]?\s*\d{2}(?:[.,]\d)?(?:\s*°?\s*C\b)?(?![\d/]|\s*(?:hari|jam|minggu|bulan|tahun))/gi, /\b(?:RR|frekuensi napas|respirasi)\s*[:=]?\s*\d{1,2}(?:\s*x\/?\s*(?:mnt|menit))?/gi, /\b(?:SpO2|SpO₂|saturasi|sat)\s*[:=]?\s*\d{2,3}\s*%?/gi];
+const vitalWords = [
+  String.raw`\b(?:TD|tekanan darah|tensi|BP)${toPresentValue}\d{2,3}\s*\/\s*\d{2,3}(?:\s*mmHg)?`,
+  String.raw`(?:\b(?:nadi|HR|frekuensi nadi)|\bN)${toPresentValue}\d{2,3}(?:\s*(?:x\/?\s*(?:mnt|menit)|\/\s*(?:mnt|menit)))?(?![\d/]|\s*(?:hari|jam|minggu|bulan|tahun))`,
+  String.raw`(?:\b(?:suhu|temp)|\b[ST])${toPresentValue}\d{2}(?:[.,]\d)?(?:\s*°?\s*C\b)?(?![\d/]|\s*(?:hari|jam|minggu|bulan|tahun))`,
+  String.raw`\b(?:RR|frekuensi napas|respirasi)${toPresentValue}\d{1,2}(?:\s*x\/?\s*(?:mnt|menit))?`,
+  String.raw`\b(?:SpO2|SpO₂|saturasi|sat)${toPresentValue}\d{2,3}\s*%?`,
+].map(pattern => new RegExp(pattern, "gi"));
 function complaintOnly(text: string, drop: { demographics: boolean; vitals: boolean; body?: boolean }): string {
   const words = [...(drop.demographics ? demographicWords : []), ...(drop.vitals ? vitalWords : []), ...(drop.body ? bodySizeWords.map(([, pattern]) => new RegExp(pattern, "gi")) : [])];
   const left = words.reduce((rest, pattern) => rest.replace(pattern, ""), text).split("\n").map(line => line.replace(/\s*[,;.](?:\s*[,;.])+/g, run => run.includes(".") ? "." : run.trim()[0]).replace(/^[\s,;.]+|[\s,;]+$/g, "").replace(/\s{2,}/g, " ")).filter(Boolean).join("\n");
