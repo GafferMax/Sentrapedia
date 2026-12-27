@@ -36,11 +36,16 @@ export function differentialStatus(d: { status?: DifferentialStatus }, tier: key
 export function dispositionText(result: AadiResult): string {
   return result.disposition ? `${result.disposition.decision === "refer" ? "Rujuk" : "Tangani di FKTP"} · ${{ routine: "rutin", urgent: "segera", emergency: "gawat darurat" }[result.disposition.urgency]}` : "";
 }
+/** The first symptom of a typed case: its first clause that is not only who the patient is or a measurement. */
+function leadingSymptom(text: string): string {
+  const about = /^(?:(?:pasien|seorang|laki[- ]laki|lelaki|pria|perempuan|wanita|anak|bayi|usia|umur|\d{1,3}\s*(?:tahun|thn|th|bulan|bln)|(?:BB|TB|berat badan|tinggi badan)\s*[:=]?\s*\d+(?:[.,]\d+)?\s*(?:kg|cm)?)\s*)+/i;
+  return text.split(/[,;.\n]|\bdisertai\b/i).map(part => part.trim().replace(about, "").trim()).find(Boolean) ?? "";
+}
 /** Part 8's advice lines, shared by the nine-part draft and the structured view. */
 export function educationLines(result: AadiResult, caseData?: CaseState): string[] {
-  const complaintText = [caseData?.chiefComplaint ?? "", caseData?.anamnesis.freeText ?? ""].join(" ");
-  const codes = Object.values(result.differential).flat().map(d => d.icd10.toUpperCase());
-  const pack = headacheWords.test(complaintText) || codes.some(code => headacheCodes.test(code)) ? headachePack : generalPack;
+  // This advice names the complaint, so headache must be the complaint itself: a likely headache diagnosis, or the first
+  // symptom typed. A fever case that also mentions a headache gets the general advice (beta check, 2026-12-28).
+  const pack = headacheWords.test(leadingSymptom(caseData?.chiefComplaint ?? "")) || result.differential.likely.some(d => headacheCodes.test(d.icd10.toUpperCase())) ? headachePack : generalPack;
   return [`Jelaskan bahwa penyebab ${pack.complaint} masih dalam evaluasi.`, "Berikan instruksi tanda bahaya dan tempat mencari pertolongan.", pack.diary, "Tentukan jadwal kontrol serta kriteria kembali lebih cepat berdasarkan hasil asesmen."];
 }
 const links = {

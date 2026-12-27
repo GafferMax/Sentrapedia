@@ -18,6 +18,12 @@ describe("analysisView", () => {
     expect(analysisView(aadiMessage(weighed))!.discussion.facts).toContain("Pasien: 30 tahun · Laki-laki · Berat badan 12.5 kg");
     expect(analysisView(aadiMessage(analysisFixture))!.discussion.facts).toContain("Pasien: 30 tahun · Laki-laki");
   });
+  it("gives headache advice only when headache is the complaint, not when a fever case mentions it", () => {
+    const advice = (chiefComplaint: string) => educationLines(result, { ...caseData, chiefComplaint })[0];
+    expect(advice("Laki-laki 34 tahun, BB 65 kg, demam 5 hari, nyeri kepala, mual")).toBe("Jelaskan bahwa penyebab keluhan masih dalam evaluasi.");
+    expect(advice("Perempuan 30 tahun, nyeri kepala berdenyut, mual")).toBe("Jelaskan bahwa penyebab nyeri kepala masih dalam evaluasi.");
+    expect(advice("Perempuan 30 tahun nyeri kepala sejak 2 minggu")).toBe("Jelaskan bahwa penyebab nyeri kepala masih dalam evaluasi.");
+  });
   it("builds three tiers, next steps and gated therapy from a stored answer", () => {
     const view = analysisView(aadiMessage(analysisFixture))!;
     expect(view).not.toBeNull();

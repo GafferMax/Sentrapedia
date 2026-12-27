@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { caseMismatch, knownCaseFields, composerCase, composerUsesAadi, composerAadiMessages, emptyCaseFields, invalidCaseField, readCaseFields } from "../src/lib/aadi/composer";
+import { caseMismatch, knownCaseFields, composerCase, composerUsesAadi, composerAadiMessages, emptyCaseFields, encounterCase, invalidCaseField, readCaseFields } from "../src/lib/aadi/composer";
 import { emptyCase, type AadiAnalysis } from "../src/lib/aadi/contract";
 import { validCase } from "../src/lib/aadi/contract";
 import { hasAadiSource } from "../src/lib/aadi/presentation";
@@ -110,5 +110,14 @@ describe("case boundary", () => {
     const encounter = { messages: [{ id: "u", role: "user", content: "Laki-laki 45 tahun, demam", mode: "clinic", createdAt: "" }] } as Pick<Encounter, "messages">;
     expect(knownCaseFields(encounter)).toEqual({ age: "45", sex: "M" });
     expect(knownCaseFields(encounter, { age: "50", sex: "Female" })).toEqual({ age: "50", sex: "F" });
+  });
+});
+
+describe("the case an encounter already holds", () => {
+  const holding = (...texts: string[]) => ({ messages: texts.map((content, i) => ({ id: `u${i}`, role: "user" as const, content, mode: "ddx" as const, createdAt: "2026-12-28T00:00:00.000Z" })) });
+  it("is the newest text that names the patient plus what was typed after it, without repeats", () => {
+    expect(encounterCase(undefined)).toBe("");
+    expect(encounterCase(holding("Batuk 3 hari"))).toBe("Batuk 3 hari");
+    expect(encounterCase(holding("Pria 40 tahun, batuk", "Pria 40 tahun, batuk berdahak", "Suhu 38,5", "Suhu 38,5"))).toBe("Pria 40 tahun, batuk berdahak\nSuhu 38,5");
   });
 });

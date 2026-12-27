@@ -268,6 +268,24 @@ describe("workspace UI smoke tests", () => {
     expect(pane.textContent).toMatch(/demam (sejak )?3 hari/i);
     expect(pane.textContent).not.toContain("Susun catatan SOAP dari kasus berikut:");
   });
+  it("writes the SOAP note from the encounter's case when the mode is sent without new text, and says so when there is none", async () => {
+    render(<WorkspaceApp principalId="user_test"/>);
+    await act(async () => { await Promise.resolve(); });
+    const box = () => screen.getByLabelText("Pertanyaan atau catatan klinis") as HTMLTextAreaElement;
+    const soap = () => fireEvent.click(screen.getByRole("button", { name: /Catatan Klinis \(SOAP\)/ }));
+    soap();
+    await act(async () => { fireEvent.keyDown(box(), { key: "Enter" }); });
+    expect(screen.getByRole("alert").textContent).toContain("Tulis kasusnya terlebih dahulu");
+    expect(document.querySelector(".user-message")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Diagnosis Banding/ }));
+    fireEvent.change(box(), { target: { value: "Laki-laki 45 tahun, demam 3 hari" } });
+    await act(async () => { fireEvent.keyDown(box(), { key: "Enter" }); await vi.advanceTimersByTimeAsync(50); });
+    soap();
+    expect(screen.getByText(/Kirim langsung untuk memakai kasus di encounter ini/)).toBeTruthy();
+    await act(async () => { fireEvent.keyDown(box(), { key: "Enter" }); });
+    expect([...document.querySelectorAll(".user-message div")].map((node) => node.textContent)).toEqual(["Laki-laki 45 tahun, demam 3 hari", "Laki-laki 45 tahun, demam 3 hari"]);
+    expect(document.querySelector("#pane-body")?.textContent).toMatch(/Demam sejak 3 hari/);
+  });
   it("asks before filing a different patient in the same encounter", async () => {
     render(<WorkspaceApp principalId="user_test"/>);
     await act(async () => { await Promise.resolve(); });
