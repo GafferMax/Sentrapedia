@@ -68,6 +68,6 @@ export async function requestAadiAnalysis(caseData: CaseState, options: { signal
   addCatalogueRecords(catalogue);
   await ensureCatalogueIndex(fetchFn);
   // Therapy is re-checked with the one strict rule, also when the server sent a report, so no unchecked dose reaches a draft.
-  const { result, gate } = applyTherapyGate(data.result, gateEvidence(therapyGrounding, data.grounding, catalogueGrounding), evidenceGate);
+  const { result, gate } = applyTherapyGate(data.result, gateEvidence(therapyGrounding, data.grounding, catalogueGrounding), evidenceGate, snapshot.demographics.ageYears);
   return { case: snapshot, result, traceId: data.traceId, createdAt: data.createdAt, grounding: data.grounding, ...(therapyGrounding ? { therapyGrounding } : {}), ...(catalogueGrounding ? { catalogueGrounding } : {}), ...(gate ? { evidenceGate: gate } : {}), ...(pipeline ? { pipeline } : {}), ...(catalogue.length ? { catalogue } : {}) };
 }
