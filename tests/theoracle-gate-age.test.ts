@@ -57,11 +57,20 @@ describe("the patient's age picks the entry", () => {
 describe("the patient's age picks the line", () => {
   it.each<[string, boolean[]]>([
     ["dewasa", [false, false, false, true]], ["orang dewasa", [false, false, false, true]], ["lansia", [false, false, false, true]],
-    ["anak", [true, true, true, false]], ["Remaja", [true, true, true, false]], ["1-3 tahun", [true, true, true, false]], ["Umur < 12 bulan", [true, true, true, false]],
+    ["anak", [true, true, true, false]], ["Remaja", [false, false, true, false]], ["1-3 tahun", [false, true, false, false]], ["Umur < 12 bulan", [true, false, false, false]],
     ["bayi", [true, true, false, false]], ["neonatus", [true, false, false, false]], ["bayi umur minggu pertama", [true, false, false, false]],
-    ["anak dan dewasa", [true, true, true, true]], ["dewasa dan remaja dengan HIV", [true, true, true, true]], ["orang dewasa atau BB >40kg", [true, true, true, true]],
-    ["> 5 tahun", [true, true, true, true]], ["usia <75 tahun", [true, true, true, true]], ["ibu hamil", [true, true, true, true]], ["", [true, true, true, true]],
+    ["anak dan dewasa", [true, true, true, true]], ["dewasa dan remaja dengan HIV", [false, false, true, true]], ["orang dewasa atau BB >40kg", [false, false, true, true]],
+    ["> 5 tahun", [false, false, true, true]], ["usia <75 tahun", [true, true, true, true]], ["ibu hamil", [true, true, true, true]], ["", [true, true, true, true]],
   ])("%s", (population, expected) => expect(at(typhoid, "Obatuji", "500 mg", [0.05, 1, 10, 40], [ALONE, line("Obatuji", "500 mg", population)])).toEqual(expected));
+  // Ages 6 months, 2, 4, 6, 9, 12 and 15 years, 40 years, and unknown.
+  it.each<[string, string]>([
+    ["anak umur < 6 tahun", "111000001"], ["anak umur 6 tahun atau lebih", "000111101"], ["anak umur 1-12 tahun", "011111001"], ["anak sampai umur 1 tahun", "100000001"],
+    ["anak usia 6 bulan hingga 5 tahun", "111000001"], ["usia 6 bulan-<5 tahun", "111000001"], ["anak 14 hari - < 1 tahun", "100000001"], ["anak di bawah 5 tahun", "111000001"],
+    ["anak di atas 10 tahun", "000001101"], ["anak usia 13 tahun ke atas dan dewasa", "000000111"], ["remaja dan dewasa", "000001111"], ["anak dan remaja", "111111101"],
+    ["anak, berat > 40 kg", "000111101"], ["anak > 1 tahun, BB 23 – <40 kg", "001111101"], ["anak, berat 15 kg atau kurang", "111111101"],
+    ["pasca infark miokardium > 1 tahun", "111111111"], ["tidak untuk pasien di atas 40 tahun", "111111111"],
+  ])("reads the limits in '%s'", (population, expected) =>
+    expect(at(typhoid, "Obatuji", "500 mg", [0.5, 2, 4, 6, 9, 12, 15, 40, undefined], [ALONE, line("Obatuji", "500 mg", population)]).map(Number).join("")).toBe(expected));
   it("withholds a dose labelled for adults when prose or a children's quote repeats it", () => {
     const quote = "Kloramfenikol dewasa 500 mg, anak 100 mg/kgBB/hari";
     const items: Passage[] = [[ALONE, `## Terapi Kloramfenikol 500 mg oral. ## Dosis ${line("Kloramfenikol", "500 mg", "Dewasa", quote)} ${line("Kloramfenikol", "100 mg/kgBB/hari", "Anak", quote)}`]];

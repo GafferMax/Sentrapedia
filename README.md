@@ -181,7 +181,7 @@ flowchart TB
 <table width="100%">
 <tr>
 <td width="50%" valign="top"><small><b><code>01 · WORKSPACE</code></b></small><br /><small>Patients, lists, encounters, tasks, templates, draft review and backups.</small><br /><sub>IMPLEMENTED · src/components · src/lib/workspace.ts</sub></td>
-<td width="50%" valign="top"><small><b><code>02 · ORACLE CATALOG</code></b></small><br /><small>386 disease records across 21 categories (ICD-10 chapters), derived from the knowledge SSOT, searchable by name, code and category.</small><br /><sub>IMPLEMENTED · oracle/sentrapedia.json · src/lib/theoracle.ts</sub></td>
+<td width="50%" valign="top"><small><b><code>02 · ORACLE CATALOG</code></b></small><br /><small>432 disease records across 21 categories (ICD-10 chapters), derived from the knowledge SSOT, searchable by name, code and category.</small><br /><sub>IMPLEMENTED · oracle/sentrapedia.json · src/lib/theoracle.ts</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><small><b><code>03 · THEORACLE</code></b></small><br /><small>Local vector retrieval (EmbeddingGemma-300m on this machine) with index, model and per-passage hashes and bounded passages.</small><br /><sub>IMPLEMENTED · theoracle · src/lib/theoracle-grounding.ts</sub></td>
@@ -284,7 +284,7 @@ The separate **document workspace** contains 18 built-in document modes and loca
 
 ### Three knowledge responsibilities
 
-**Oracle / reference discovery.** A bundled JSON disease catalog supports quick search by name, code and category. Its 386 records across 21 categories (the ICD-10 chapter of each entry's first code) are catalog data, not an assertion that the reference is exhaustive or nationally endorsed.
+**Oracle / reference discovery.** A bundled JSON disease catalog supports quick search by name, code and category. Its 432 records across 21 categories (the ICD-10 chapter of each entry's first code) are catalog data, not an assertion that the reference is exhaustive or nationally endorsed.
 
 **TheOracle / evidence provenance.** Local vector retrieval over a manifest-verified index provides bounded passages with index, embedding-model and chunk-hash context; the case text is embedded on this machine and never leaves it for retrieval. Evidence is available only where source ingestion and quality gates support it. A match can be absent, outdated, partial or misleading, and machine-selected excerpts are not automatically clinician-approved.
 
@@ -596,7 +596,7 @@ Primary code: [route](src/app/api/aadi/route.ts) · [gateway](src/lib/aadi/gatew
 </tr>
 </table>
 
-**Oracle is not TheOracle.** Structured clinical facts live only in the knowledge SSOT (`theoracle/ssot/`); guideline PDF texts are the citation library. `npm run knowledge:build` derives both the UI disease catalog (`oracle/sentrapedia.json`) and TheOracle, the index that grounds AADI: 17,965 chunks with local EmbeddingGemma-300m vectors in `theoracle/index/`. The SSOT was clinically reviewed by Gaffer on 2026-10-23 (recorded in its `catatan`); review status is kept per entry, and a reviewed entry is still a reference, not a prescription.
+**Oracle is not TheOracle.** Structured clinical facts live only in the knowledge SSOT (`theoracle/ssot/`); guideline PDF texts are the citation library. `npm run knowledge:build` derives both the UI disease catalog (`oracle/sentrapedia.json`) and TheOracle, the index that grounds AADI: 18,164 chunks with local EmbeddingGemma-300m vectors in `theoracle/index/`. The SSOT was clinically reviewed by Gaffer on 2026-10-23 (recorded in its `catatan`); review status is kept per entry, and a reviewed entry is still a reference, not a prescription.
 
 The account dialog supports JSON export and clearing browser-local records, and sign-in is a Clerk closed beta ([access notes](docs/auth-beta-access.md)); workspace records stay in the browser, with an optional Neon Postgres sync that is off unless `SENTRAPEDIA_DATABASE_URL` is set, and no retention is guaranteed. The AADI audit ledger under `.runtime/aadi-deepseek/audit` records metadata and SHA-256 hashes (`requestSha256` / `responseSha256`, never raw case text) and deletes day files older than 14 days at engine start; preserve it when relocating an existing installation to retain daily-budget context.
 

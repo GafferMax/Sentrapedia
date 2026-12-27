@@ -830,4 +830,18 @@ describe("everyday words in a catalogue name", () => {
     try { expect([status("Adrenalin 0,3 mg subkutan."), status("Zigomikosis: adrenalin 0,3 mg.")]).toEqual(["doseRemoved", "verified"]); }
     finally { setCatalogueIndex(before as Parameters<typeof setCatalogueIndex>[0], meta!); }
   });
+  it("nor does the ventilator in the name of a mechanical ileus", () => {
+    const before = [...catalogueIndex()], meta = catalogueMeta(), ileus = { icd10: "K56.6", label: "Ileus Mekanik" };
+    setCatalogueIndex([{ id: 1, nama: "Ileus Mekanik", kode: "K56.6", kategori: "Uji" }] as Parameters<typeof setCatalogueIndex>[0], meta!);
+    const status = (text: string) => gateTherapy({ ...therapy([drug("Meropenem", "3x1g")]), forDiagnosis: ileus }, bundle({ title: "pedoman.pdf", text }), ileus).report.drugs[0].status;
+    try { expect([status("Pneumonia dengan ventilasi mekanik: meropenem 1 g tiap 8 jam."), status("Ileus: meropenem 1 g tiap 8 jam.")]).toEqual(["doseRemoved", "verified"]); }
+    finally { setCatalogueIndex(before as Parameters<typeof setCatalogueIndex>[0], meta!); }
+  });
+  it("nor does the drug in the name of its own overdose", () => {
+    const before = [...catalogueIndex()], meta = catalogueMeta(), overdose = { icd10: "T39.1", label: "Overdosis Parasetamol" };
+    setCatalogueIndex([{ id: 1, nama: "Overdosis Parasetamol", kode: "T39.1", kategori: "Uji" }] as Parameters<typeof setCatalogueIndex>[0], meta!);
+    const status = (text: string) => gateTherapy({ ...therapy([drug("Parasetamol", "3x500mg")]), forDiagnosis: overdose }, bundle({ title: "pedoman.pdf", text }), overdose).report.drugs[0].status;
+    try { expect(status("Parasetamol 500 mg tiap 8 jam untuk demam.")).toBe("doseRemoved"); }
+    finally { setCatalogueIndex(before as Parameters<typeof setCatalogueIndex>[0], meta!); }
+  });
 });
