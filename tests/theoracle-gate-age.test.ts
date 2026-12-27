@@ -6,7 +6,7 @@ import { analysisView } from "../src/lib/aadi/analysis-view";
 import { aadiMessage, diagnosisContent } from "../src/lib/aadi/presentation";
 import { selectedAadiModel } from "../src/lib/aadi/model-profile";
 import { setCatalogueIndex } from "../src/lib/theoracle";
-import { applyTherapyGate, gateTherapy, type EvidenceGateReport } from "../src/lib/theoracle-evidence-gate";
+import { AGE_MISSING, applyTherapyGate, gateTherapy, type EvidenceGateReport } from "../src/lib/theoracle-evidence-gate";
 import { THEORACLE_GROUNDING_CAPABILITY, type TheOracleGroundingBundle } from "../src/lib/theoracle-grounding-types";
 
 // A dose stated for another age group is not evidence for this patient (Gaffer, 2026-12-27). Diseases, drugs and doses are invented.
@@ -32,9 +32,18 @@ describe("the patient's age picks the entry", () => {
     expect(at(pneumonia, "Amoksisilin", "1000 mg", [5, 17, 18, 40], ...both)).toEqual([false, false, true, true]);
     expect(at(pneumonia, "Amoksisilin", "40 mg/kgBB", [5, 17, 18, 40], ...both)).toEqual([true, true, false, false]);
   });
-  it("changes nothing while the age is unknown", () => {
-    for (const dose of ["1000 mg", "40 mg/kgBB"]) expect(at(pneumonia, "Amoksisilin", dose, [undefined, null], ...both)).toEqual([true, true]);
+  it("waits for the age with a dose for one age group, and says so", () => {
+    for (const age of [undefined, null]) {
+      expect(at(pneumonia, "Amoksisilin", "40 mg/kgBB", [age], ...both)).toEqual([false]);
+      expect(at(typhoid, "Obatuji", "500 mg", [age], [ALONE, line("Obatuji", "500 mg", "dewasa")])).toEqual([false]);
+      expect(at(typhoid, "Obatuji", "500 mg", [age], [ALONE, line("Obatuji", "500 mg")])).toEqual([true]);
+    }
+    const two = { ...therapy(typhoid, "Obatuji", "500 mg"), regimen: ["Obatuji", "Obatlain"].map(drug => ({ drug, dose: "500 mg", route: "PO", duration: "", note: "" })) };
+    const { report } = gateTherapy(two, bundle([ALONE, `${line("Obatuji", "500 mg", "anak")} ${line("Obatlain", "500 mg")}`]), typhoid);
+    expect([report.drugs.map(d => d.status), report.reason]).toEqual([["doseRemoved", "verified"], AGE_MISSING]);
   });
+  it("takes the group from the diagnosis when that names it", () =>
+    expect(at({ ...typhoid, label: "Demam tifoid pada anak" }, "Obatuji", "500 mg", [undefined], [ALONE, line("Obatuji", "500 mg", "anak")], )).toEqual([true]));
   it("still names the drug, so only its dose is withheld", () =>
     expect(gateTherapy(therapy(pneumonia, "Amoksisilin", "1000 mg"), bundle(both[0]), pneumonia, 5).report.drugs[0].status).toBe("doseRemoved"));
   it("gives a child the lines of the other entry that name children, unless they deny it", () => {
@@ -64,17 +73,18 @@ describe("the patient's age picks the line", () => {
   ])("%s", (population, expected) => expect(at(typhoid, "Obatuji", "500 mg", [0.05, 1, 10, 40], [ALONE, line("Obatuji", "500 mg", population)])).toEqual(expected));
   // Ages 6 months, 2, 4, 6, 9, 12 and 15 years, 40 years, and unknown.
   it.each<[string, string]>([
-    ["anak umur < 6 tahun", "111000001"], ["anak umur 6 tahun atau lebih", "000111101"], ["anak umur 1-12 tahun", "011111001"], ["anak sampai umur 1 tahun", "100000001"],
-    ["anak usia 6 bulan hingga 5 tahun", "111000001"], ["usia 6 bulan-<5 tahun", "111000001"], ["anak 14 hari - < 1 tahun", "100000001"], ["anak di bawah 5 tahun", "111000001"],
-    ["anak di atas 10 tahun", "000001101"], ["anak usia 13 tahun ke atas dan dewasa", "000000111"], ["remaja dan dewasa", "000001111"], ["anak dan remaja", "111111101"],
-    ["anak, berat > 40 kg", "000111101"], ["anak > 1 tahun, BB 23 – <40 kg", "001111101"], ["anak, berat 15 kg atau kurang", "111111101"],
+    ["anak umur < 6 tahun", "111000000"], ["anak umur 6 tahun atau lebih", "000111100"], ["anak umur 1-12 tahun", "011111000"], ["anak sampai umur 1 tahun", "100000000"],
+    ["anak usia 6 bulan hingga 5 tahun", "111000000"], ["usia 6 bulan-<5 tahun", "111000000"], ["anak 14 hari - < 1 tahun", "100000000"], ["anak di bawah 5 tahun", "111000000"],
+    ["anak di atas 10 tahun", "000001100"], ["anak usia 13 tahun ke atas dan dewasa", "000000110"], ["remaja dan dewasa", "000001110"], ["anak dan remaja", "111111100"],
+    ["anak, berat > 40 kg", "000011100"], ["anak > 1 tahun, BB 23 – <40 kg", "001111100"], ["anak, berat 15 kg atau kurang", "111100000"],
     ["pasca infark miokardium > 1 tahun", "111111111"], ["tidak untuk pasien di atas 40 tahun", "111111111"],
   ])("reads the limits in '%s'", (population, expected) =>
     expect(at(typhoid, "Obatuji", "500 mg", [0.5, 2, 4, 6, 9, 12, 15, 40, undefined], [ALONE, line("Obatuji", "500 mg", population)]).map(Number).join("")).toBe(expected));
+  it("ends a range that stops below an age there", () => expect(at(typhoid, "Obatuji", "500 mg", [4.9, 5], [ALONE, line("Obatuji", "500 mg", "usia 6 bulan-<5 tahun")])).toEqual([true, false]));
   it("withholds a dose labelled for adults when prose or a children's quote repeats it", () => {
     const quote = "Kloramfenikol dewasa 500 mg, anak 100 mg/kgBB/hari";
     const items: Passage[] = [[ALONE, `## Terapi Kloramfenikol 500 mg oral. ## Dosis ${line("Kloramfenikol", "500 mg", "Dewasa", quote)} ${line("Kloramfenikol", "100 mg/kgBB/hari", "Anak", quote)}`]];
-    expect(at(typhoid, "Kloramfenikol", "500 mg", [10, 40, undefined], ...items)).toEqual([false, true, true]);
+    expect(at(typhoid, "Kloramfenikol", "500 mg", [10, 40, undefined], ...items)).toEqual([false, true, false]);
     expect(at(typhoid, "Kloramfenikol", "100 mg/kgBB/hari", [10], ...items)).toEqual([true]);
   });
   it("keeps a dose the source gives to adults and children alike", () => {

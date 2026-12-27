@@ -204,6 +204,9 @@ const catalogStats = () => {
   }
   return counted;
 };
+// Everyday words of catalogue names, found all over the library ("atau", "hati", "terbuka"). A name that has no other word left is still
+// recognised where a passage writes the whole name ("fraktur terbuka", "benda asing di hidung"); see `wholeNames`.
+const EVERYDAY = new Set(["atau", "tingkat", "kondisi", "besar", "oral", "atas", "kelainan", "rendah", "normal", "derajat", "bagian", "sedang", "lama", "failure", "bawah", "tulang", "post", "tatalaksana", "kontak", "buruk", "sederhana", "remaja", "dini", "lahir", "stabil", "idiopatik", "spontan", "makan", "drug", "stress", "posisi", "kering", "perjalanan", "pendek", "tahap", "grade", "anterior", "eksaserbasi", "akhir", "common", "biasa", "mayor", "terbuka", "tertutup", "media", "menyeluruh", "tumpul", "tajam", "kimia", "fixed", "transient", "campuran", "komplit", "dekat", "jauh", "tumbuh", "eksterna", "transmitted", "attack", "deep", "benign", "bawaan", "putus", "pecah", "hidung", "telinga", "otak", "vena", "hati", "keringat"].map(spell));
 const GENERIC = new Set(["diabetes", "melitus", "mekanik", "persalinan", "preterm", "ruptur", "pelvis", "gigitan", "janin", "gawat", "terganggu", "waktu", "lewat", "ganda", "pusat", "tali", "dalam", "bahu", "kulit", "basal", "plasenta", "solusio", "ganas", "pleura", "chest", "sendi", "skuamosa", "uteri", "parasetamol", "overdosis", "asi", "subkutan", "bayi", "tangan", "skin", "shock", "toxic", "mendadak", "gelisah", "fenomena", "kongenital", "maligna", "spinalis", "kronis", "infeksi", "tanpa", "dengan", "komplikasi", "lain", "lainnya", "pada", "anak", "dewasa", "umum", "tidak", "lokasi", "spesifik", "acute", "chronic", "disease", "infection", "syndrome", "disorder", "without", "complication", "unspecified", "specified", "other", "status", "type", "tipe", "primer", "sekunder", "adult", "child", "fever", "signs", "warning", "human", "virus", "organism", "origin", "site", "acquired", "upper", "lower", "tract", "essential", "primary", "secondary", "mild", "moderate", "severe", "recurrent", "bacterial", "viral", "elsewhere", "classified", "presumed", "nos", "nec"].map(spell));
 // The distinctive words of the diagnosis label and of the TheOracle catalog names for its code.
 // Short capitals such as HIV count too, but not Roman numerals (stage II) or the words of a label written all in capitals.
@@ -211,14 +214,29 @@ const GENERIC = new Set(["diabetes", "melitus", "mekanik", "persalinan", "preter
 // and ambeien or wasir for hemoroid (since SSOT v0.6 the catalog has one hemoroid entry, without those lay names).
 const CATALOG_CODE: Record<string, string> = { I84: "K64" };
 const SYNONYMS: Record<string, string[]> = { hiv: ["odha"], hemoroid: ["ambeien", "wasir"] };
-export const catalogEntries = (diagnosis: { icd10: string }) => {
+const distinctive = (name: string) => tokens(name).filter(word => word.length >= 4 && !GENERIC.has(word) && !EVERYDAY.has(word) && (catalogStats().counts.get(word) ?? 0) < 3);
+// Categories whose subcodes are one disease treated alike: diabetes with a complication, depression, tachycardia, stroke,
+// asthma, peritonitis, impetigo, kidney failure, abortion, pre-eclampsia.
+const ONE_DISEASE = /^(?:E1[0-4]|F32|I47|I63|J45|K65|L01|N18|O03|O14)/;
+export const catalogEntries = (diagnosis: { icd10: string; label?: string }) => {
   const code = diagnosis.icd10.trim().toUpperCase();
   const codes = [code, ...(CATALOG_CODE[code.slice(0, 3)] ? [CATALOG_CODE[code.slice(0, 3)]] : [])];
-  return catalogueIndex().filter(d => codes.some(c => referenceIncludes(d.kode, c))).map(d => d.nama);
+  const covering = catalogueIndex().filter(d => codes.some(c => referenceIncludes(d.kode, c)));
+  // An entry with this very code goes before one that only carries its category: Hemoptisis (R04.2) takes no dose from Epistaksis (R04, R04.0).
+  // Kept beside it: an entry for an age group, which is what keeps a child from the adult doses, and one that names the same disease (Malaria beside Malaria Serebral).
+  const exact = covering.filter(d => d.kode.toUpperCase().split(",").some(own => codes.includes(own.trim())));
+  if (ONE_DISEASE.test(code) || !exact.some(d => !ageGroup(d.nama))) return covering.map(d => d.nama);
+  const same = new Set([diagnosis.label ?? "", ...exact.map(d => d.nama)].flatMap(distinctive));
+  return covering.filter(d => exact.includes(d) || ageGroup(d.nama) || distinctive(d.nama).some(word => same.has(word))).map(d => d.nama);
 };
 const diagnosisWords = (diagnosis: { icd10: string; label: string }) => new Set([diagnosis.label, ...catalogEntries(diagnosis)]
   .flatMap(name => [...tokens(name).filter(word => word.length >= 4 && (catalogStats().counts.get(word) ?? 0) < 3), ...(name === name.toUpperCase() ? [] : (name.match(/\b[A-Z]{2,}\b/g) ?? []).filter(word => !/^[IVXL]+$/.test(word)).flatMap(tokens).filter(word => (catalogStats().counts.get(word) ?? 0) < 3))])
-  .filter(word => !GENERIC.has(word)).flatMap(word => [word, ...(SYNONYMS[word] ?? [])]));
+  .filter(word => !GENERIC.has(word) && !EVERYDAY.has(word)).flatMap(word => [word, ...(SYNONYMS[word] ?? [])]));
+/** The names of the diagnosis that everyday words alone tell apart, as their words in order, without what stands in brackets. */
+const wholeNames = (diagnosis: { icd10: string; label: string }) => [diagnosis.label, ...catalogEntries(diagnosis)].flatMap(name => {
+  const words = tokens(name.replace(/\([^)]*\)/g, " ")), rare = words.filter(word => word.length >= 4 && !GENERIC.has(word) && (catalogStats().counts.get(word) ?? 0) < 3);
+  return words.length > 1 && rare.length && rare.every(word => EVERYDAY.has(word)) ? [` ${words.join(" ")} `] : [];
+});
 // Diabetes is named by its type (g06; Gaffer, 2026-12-19): "diabetes" and "melitus" are common words in the real catalogue, and
 // counting them anyway let a type 2 passage dose type 1. Withheld unless plain ("Setuju, perketat"): a dose counts only when its own
 // sentence names exactly its type, or names none under a title that names exactly that type. Joined types ("tipe 1 dan 2"), another
@@ -552,10 +570,10 @@ export function gateEvidence(...groundings: unknown[]): TheOracleGroundingBundle
  *  2026-12-23). One passage per drug is kept where one is enough, within the size of a stored bundle. Where a drug's passages
  *  all state such a count, the first is kept together with the entry's passages that withhold that count again, so the drug
  *  keeps the dose the whole entry verifies. */
-export function catalogueGrounding(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, entry: TheOracleGroundingBundle, diagnosis: { icd10: string; label: string }, ageYears?: number | null): TheOracleGroundingBundle | undefined {
+export function catalogueGrounding(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, entry: TheOracleGroundingBundle, diagnosis: { icd10: string; label: string }, ageYears?: number | null, weightKg?: number | null): TheOracleGroundingBundle | undefined {
   const found = bundle?.evidence ?? [];
   const missed = entry.evidence.filter(e => !found.some(f => f.evidenceId === e.evidenceId));
-  const gate = (extra: typeof missed) => gateTherapy(therapy, { ...entry, evidence: [...found, ...extra] }, diagnosis, ageYears).report.drugs;
+  const gate = (extra: typeof missed) => gateTherapy(therapy, { ...entry, evidence: [...found, ...extra] }, diagnosis, ageYears, weightKg).report.drugs;
   const before = gate([]);
   const whole = gate(missed);
   const picked = new Set<string>();
@@ -629,24 +647,26 @@ const POPULATION = /; populasi: ([^;]*)/i;
 // The ages a `populasi` states for children, in years: "anak umur 6 tahun atau lebih", "1-3 tahun", "anak sampai umur 1 tahun". Read only where the
 // text is about a person's age ("pasca infark > 1 tahun" is not) and denies nothing; "remaja" alone starts at ten.
 const AGE_SAID = /\b(?:usia|umur|berusia|berumur|anak|balita|bayi|remaja)\b|^\s*(?:[<>≤≥]=?\s*)?\d/iu;
-const AGE_LIMIT = /(?:(<|≤|kurang dari|di\s?bawah|sampai(?: dengan)?|hingga|maksimal)|(>|≥|lebih dari|di\s?atas|minimal|mulai))?=?\s*(?:(?:usia|umur)\s*)?(\d+(?:[.,]\d+)?)(?:\s*(tahun|thn?|bulan|bln|hari|minggu)(?=\s*(?:[-–]|hingga|sampai|s\/d)))?(?:\s*(?:[-–]|hingga|sampai|s\/d)\s*[<≤]?\s*(\d+(?:[.,]\d+)?))?\s*(tahun|thn?|bulan|bln)\b(?:\s*(ke atas|atau lebih|ke bawah|atau kurang))?/giu;
-// A weight the line starts at ("anak, berat > 40 kg") is beyond a child under five when it is above WHO's +3 SD weight for the end of that year of
-// age (Child Growth Standards, the higher of boys and girls). Other weights are not checked: the case has none to compare.
-const HEAVIEST = [13.3, 17.1, 21, 25.2, 29.5];
-const FROM_WEIGHT = /(?:(?:>|≥|lebih dari|di\s?atas|minimal)=?\s*)?(\d+(?:[.,]\d+)?)\s*(?:(?:kg\s*)?[-–]\s*[<≤]?\s*\d+(?:[.,]\d+)?\s*kg\b|kg\b)(?:\s*(?:ke atas|atau lebih))?/giu;
-const tooHeavy = (group: string, age: number) => {
-  const from = [...group.matchAll(FROM_WEIGHT)].filter(m => /^(?:>|≥|lebih|di|minimal)|[-–]|atas$|lebih$/i.test(m[0])).map(m => Number(m[1].replace(",", ".")));
-  return age < 5 && from.length > 0 && from.every(kg => kg > HEAVIEST[Math.floor(age)]);
+const AGE_LIMIT = /(?:(<|≤|kurang dari|di\s?bawah|sampai(?: dengan)?|hingga|maksimal)|(>|≥|lebih dari|di\s?atas|minimal|mulai))?=?\s*(?:(?:usia|umur)\s*)?(\d+(?:[.,]\d+)?)(?:\s*(tahun|thn?|bulan|bln|hari|minggu)(?=\s*(?:[-–]|hingga|sampai|s\/d)))?(?:\s*(?:[-–]|hingga|sampai|s\/d)\s*(<|kurang dari)?\s*≤?\s*(\d+(?:[.,]\d+)?))?\s*(tahun|thn?|bulan|bln)\b(?:\s*(ke atas|atau lebih|ke bawah|atau kurang))?/giu;
+// A body weight the line names ("anak, berat > 40 kg", "BB < 15 kg") that no child of this age has: without the patient's own weight (see `fitsWeight`) the line is only
+// held against WHO's -3 and +3 SD weights, the wider of boys and girls (Child Growth Standards; Growth Reference 2007 from five to ten years).
+// HEAVIEST is read at the end of the year of age and LIGHTEST at its start; from ten years on WHO gives no weight for age, so no upper limit applies.
+const HEAVIEST = [13.3, 17.1, 21, 25.2, 29.5, 33.4, 38.3, 44.1, 51.1, 59.2];
+const LIGHTEST = [2, 6.3, 8.1, 9.6, 10.9, 12.1, 13.5, 14.8, 16.3, 18.1, 20.3];
+const fitsStatedWeight = (group: string, age: number) => {
+  const bands = weightsIn(group.replace(/([-–])\s*[<≤]\s*(?=\d)/g, "$1")).filter(band => band.low <= band.high);
+  return !bands.length || bands.some(band => band.low <= (HEAVIEST[Math.floor(age)] ?? Infinity) && band.high >= LIGHTEST[Math.min(Math.floor(age), 10)]);
 };
 const fitsStatedAge = (group: string, age: number) => {
-  if (tooHeavy(group, age)) return false;
-  if (age >= 18 || !AGE_SAID.test(group) || /\b(?:tidak|bukan|jangan|kontra\p{L}*)(?!\p{L})/iu.test(group)) return true;
+  if (age >= 18) return true;
+  if (!fitsStatedWeight(group, age)) return false;
+  if (!AGE_SAID.test(group) || /\b(?:tidak|bukan|jangan|kontra\p{L}*)(?!\p{L})/iu.test(group)) return true;
   if (/\bremaja\b/i.test(group) && !/\b(?:anak|balita|bayi)\b/i.test(group) && age < 10) return false;
   const number = (value: string) => Number(value.replace(",", "."));
-  const limits = [...group.matchAll(AGE_LIMIT)].map(([, below, above, first, firstUnit, last, unit, after]) => {
+  const limits = [...group.matchAll(AGE_LIMIT)].map(([, below, above, first, firstUnit, under, last, unit, after]) => {
     const years = (name: string) => /^h/i.test(name) ? 1 / 365 : /^m/i.test(name) ? 7 / 365 : /^b/i.test(name) ? 1 / 12 : 1;
     const year = years(unit);
-    if (last) return age >= number(first) * years(firstUnit ?? unit) && age < (number(last) + 1) * year;
+    if (last) return age >= number(first) * years(firstUnit ?? unit) && age < (number(last) + (under ? 0 : 1)) * year;
     if (below || /bawah|kurang/i.test(after ?? "")) return /^(?:<|kurang|di)/i.test(below ?? "") ? age < number(first) * year : age <= number(first) * year;
     return above || after ? age >= number(first) * year : true;
   });
@@ -659,6 +679,65 @@ const linesForAge = (text: string, age: number, childOnly: boolean) => text.spli
   ? forAge(POPULATION.exec(line)?.[1].trim() ?? "", age) && fitsStatedAge(POPULATION.exec(line)?.[1].trim() ?? "", age) && (!childOnly || servesChild(line)) ? line : " "
   : childOnly ? " " : line).join("");
 
+// How a dose is given, in the draft and in an SSOT line. A line is not evidence for a draft that gives the dose more often than the line says,
+// daily where the line says weekly, by another route, or as a bolus where the line dilutes or infuses it. What cannot be read on either side
+// decides nothing, and neither does a line that leaves the frequency open ("dapat diulang", "bila perlu", "hari 1-5, diulang setiap 3 minggu").
+const COUNT_WORD: Record<string, number> = { se: 1, sekali: 1, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, bid: 2, bd: 2, tid: 3, qid: 4 };
+const OPEN_ENDED = /\bulang|diulang|bila perlu|jika perlu|kalau perlu|\bprn\b|bila (?:nyeri|demam|sesak)|\bterbagi|\bdibagi|hari\s*(?:ke[- ]?)?\d|\bh\d|\bhari pertama|\b(?:setengah|1\/2)\s*jam|loading|dosis awal|\bmenit\b|\bsiklus/i;
+const EVERY = String.raw`(?:\/|\b(?:per|tiap|setiap|q))\s*`;
+const LONG = String.raw`(minggu|pekan|bulan)`;
+const WEEKLY = new RegExp(String.raw`${EVERY}(?:(\d+)\s*)?${LONG}\b|\bse(minggu|bulan)\b|\b(mingguan|bulanan)\b`, "i");
+/** Doses a day; `undefined` when it cannot be read. */
+const daily = (text: string): number | undefined => {
+  const found = [...text.matchAll(/(?<![\d.,/])(?:\d+\s*[-–]\s*)?(\d+)\s*(?:[x×]|kali\b)|\b(satu|dua|tiga|empat|lima|enam)\s+kali\b|\b(sekali|bid|bd|tid|qid)\b|[x×]\s*(\d+)(?![\d.,]*\s*[a-zµμ%])/gi)]
+    .map(m => m[1] ?? m[4] ? Number(m[1] ?? m[4]) : COUNT_WORD[(m[2] ?? m[3]).toLowerCase()]);
+  const times = found.length ? Math.max(...found) : undefined;
+  const long = WEEKLY.exec(text);
+  if (long) return (times ?? 1) / ((/bulan/i.test(long[0]) ? 30 : 7) * Number(long[1] ?? 1));
+  const hours = [...text.matchAll(new RegExp(String.raw`${EVERY}(\d+)(?:\s*[-–]\s*\d+)?\s*(?:jam|h)\b`, "gi"))].map(m => 24 / Number(m[1]));
+  if (hours.length) return Math.max(...hours);
+  return times ?? (/\b(?:setiap|tiap|per)\s*(?:hari|malam|pagi)\b|\bharian\b|\bsehari\b|dosis tunggal|single dose/i.test(text) ? 1 : undefined);
+};
+const ROUTES: [string, RegExp][] = [
+  ["oral", /\boral|\bper\s?os\b|\bp\.?\s?o\b|\bperoral|\bminum|\bdiminum|\benteral|\b(?:tablet|tab|kapsul|sirup)\b/i], ["iv", /\bi\.?\s?v\b|intra\s?vena|\binfus|\bbolus|\bdrip\b/i], ["im", /\bi\.?\s?m\b|intra\s?mus[ck]ul/i],
+  ["sc", /\bs\.?\s?c\b|sub[ck]utan|\bsubkutis/i], ["topical", /topi[ck]al|\bkrim\b|\bsalep|\boles|dioles|\blosion|\bgel\b|\bsampo|kompres/i], ["inhaled", /inhal|hirup|nebul/i],
+  ["rectal", /re[ck]tal|supp?ositori/i], ["sublingual", /sublingual/i], ["eye", /\bmata\b/i], ["ear", /telinga/i], ["nose", /hidung|nasal/i], ["spinal", /intrate[ck]al|epidural|\bspinal/i], ["vaginal", /vagina/i], ["other", /intra\s?-?(?:peritoneal|arteri|artikular|lesi|osse?us|dermal|kutan)/i],
+];
+const routes = (text: string) => new Set([...ROUTES.filter(([, words]) => words.test(text)).map(([name]) => name), ...(/injeksi|\binj\b|suntik|\bparenteral/i.test(text) ? ["iv", "im", "sc"] : []), ...(/\bsistemi[ck]/i.test(text) ? ["oral", "iv", "im"] : [])]);
+const DILUTED = /tetes\s*\/\s*menit|\bdalam\s+\d[\d.,]*\s*(?:ml|cc|l|liter)\b|dilarut|diencer|pengencer|\binfus|\bdrip\b/i;
+const BOLUS = /\bbolus|\bpush\b|\bcepat\b/i;
+const field = (line: string, name: string) => new RegExp(String.raw`; ${name}: ([^;]*)`, "i").exec(line)?.[1].trim() ?? "";
+interface Given { often: number | undefined; weekly: boolean; routes: Set<string>; bolus: boolean; weightKg?: number | null }
+const givenBy = (r: AadiTherapy["regimen"][number], weightKg?: number | null): Given => {
+  const often = daily(r.dose) ?? daily(r.duration) ?? daily(r.note);
+  return { often, weekly: often !== undefined && often < 0.5, routes: routes(r.route || r.dose), bolus: BOLUS.test([r.dose, r.route, r.note].join(" ")), weightKg };
+};
+// The patient's own weight, where the case has it, against the weights a line is for ("anak, berat > 23-40 kg"); "dewasa atau BB > 40 kg" leaves a choice.
+const fitsWeight = (group: string, kg: number) => {
+  const bands = /\batau\b(?!\s*(?:lebih|kurang))/i.test(group) ? [] : weightsIn(group.replace(/([-–])\s*[<≤]\s*(?=\d)/g, "$1")).filter(band => band.low <= band.high);
+  return !bands.length || bands.some(band => kg >= band.low && kg <= band.high && !(band.above && kg === band.low));
+};
+const fitsGiven = (line: string, draft: Given) => {
+  if (typeof draft.weightKg === "number" && !fitsWeight(field(line, "populasi"), draft.weightKg)) return false;
+  const amount = field(line, "dosis"), often = field(line, "frekuensi"), route = field(line, "rute"), stated = `${amount}; ${often}`;
+  const source = OPEN_ENDED.test(stated) ? undefined : daily(stated);
+  if (source !== undefined && (draft.often === undefined ? source < 0.5 : draft.often > source * 1.01)) return false;
+  const from = routes(route);
+  if (from.size && draft.routes.size && ![...from].some(name => draft.routes.has(name))) return false;
+  return !(draft.bolus && DILUTED.test([stated, route, field(line, "kutipan")].join(" ")) && !BOLUS.test([stated, route, field(line, "kutipan")].join(" ")));
+};
+// Outside an SSOT line: a strength directly followed by its week or month ("150 mg/minggu", "150 mg sekali seminggu") doses no daily draft.
+const WEEKLY_STRENGTH = new RegExp(String.raw`${STRENGTH.source}${PER}(?=\s*,?\s*(?:(?:\d+\s*(?:[x×]|kali)|sekali|(?:satu|dua|tiga)\s+kali)\s*)?(?:${EVERY}(?:\d+\s*)?${LONG}\b|se(?:minggu|bulan)\b|(?:mingguan|bulanan)\b))`, "gi");
+/** What a passage states for a draft given this way. A line that states the dose another way also silences the entry's own prose around it. */
+const linesForGiven = (text: string, ssot: boolean, draft: Given, states: (text: string) => boolean) => {
+  const read = draft.weekly ? text : text.replace(WEEKLY_STRENGTH, all => " ".repeat(all.length));
+  if (!ssot) return read;
+  const parts = read.split(/(?=- obat: |## )/), isLine = (part: string) => part.startsWith("- obat: ");
+  const fitting = parts.filter(part => isLine(part) && fitsGiven(part, draft)), other = parts.filter(part => isLine(part) && !fitsGiven(part, draft));
+  if (!other.length) return read;
+  return other.some(states) ? fitting.join("") : parts.filter(part => !isLine(part) || fitting.includes(part)).join("");
+};
+
 // "400 mg dosis tunggal (dewasa dan anak usia > 2 tahun)": a quote that gives one dose to both, whatever `populasi` kept of it.
 const BOTH_AGES = /\bdewasa\s*(?:dan|atau|maupun|serta|\/)\s*anak|\banak(?:\s*-?\s*anak)?\s*(?:dan|atau|maupun|serta|\/)\s*(?:orang\s+)?dewasa/i;
 /** The lines of an SSOT passage that state a dose for adults, or (`fitting`) for a child of this age, without
@@ -669,22 +748,25 @@ const statedLines = (text: string, age: number, fitting: boolean) => text.split(
   return line.startsWith("- obat: ") && group && (fitting ? fitsStatedAge(group, age) && (both || (ageGroup(group) !== undefined && forAge(group, age))) : ageGroup(group) === "adult");
 }).map(line => line.replace(/; kutipan: [\s\S]*/i, " ")).join(" ");
 
-export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, diagnosis: { icd10: string; label: string } | undefined, ageYears?: number | null): { therapy: AadiTherapy | undefined; report: EvidenceGateReport } {
+export const AGE_MISSING = "Umur pasien belum diisi, jadi dosis yang khusus untuk anak atau dewasa tidak ditampilkan. Isi umur, lalu jalankan ulang analisis.";
+
+export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBundle | undefined, diagnosis: { icd10: string; label: string } | undefined, ageYears?: number | null, weightKg?: number | null, labelsOnly = false): { therapy: AadiTherapy | undefined; report: EvidenceGateReport } {
   const forDiagnosis = therapy.forDiagnosis;
   const removed = (reason: string) => ({ therapy: undefined, report: { forDiagnosis, therapyRemoved: true, reason, drugs: therapy.regimen.map((r): GateDrug => ({ drug: r.drug, dose: r.dose, status: "removed", evidenceIds: [] })) } });
   if (!bundle?.evidence.length) return removed("Referensi Oracle untuk terapi tidak tersedia; dosis tidak ditampilkan.");
   if (!diagnosis || forDiagnosis.icd10.trim().toUpperCase().slice(0, 3) !== diagnosis.icd10.trim().toUpperCase().slice(0, 3)) return removed(`Terapi ditulis untuk diagnosis lain (${forDiagnosis.icd10}), bukan ${diagnosis?.icd10 ?? "diagnosis kerja"}.`);
   const named = diagnosisWords(diagnosis);
+  const whole = wholeNames(diagnosis);
   const type = diabetesType(diagnosis);
   // An SSOT disease entry (one document per entry) is about the diagnosis only when it is one of the diagnosis's own catalog
   // entries: "Rinitis Alergika" does not dose food allergy, whatever its text says (Gaffer, 2026-10-23). A guideline topic outside
   // the catalog ("Nyeri") and the PDFs are about it when their title or text names it.
   const own = catalogEntries(diagnosis);
   // The children's entries of this diagnosis that fit the patient: an entry for no stated age then gives a child only its children's lines.
-  const childEntries = typeof ageYears === "number" && ageYears < 18 ? own.filter(name => { const group = ageGroup(name); return group && group !== "adult" && titleForAge(name, ageYears); }) : [];
+  const childEntries = !labelsOnly && typeof ageYears === "number" && ageYears < 18 ? own.filter(name => { const group = ageGroup(name); return group && group !== "adult" && titleForAge(name, ageYears); }) : [];
   const diabetic = DIABETES_CODE.test(diagnosis.icd10.trim());
   const about = (item: TheOracleGroundingBundle["evidence"][number], words: string[]) => diabetic ? item.source.origin === "ssot" && own.includes(item.source.title) && (typeof ageYears === "number" || CHILD.test(item.source.title) === CHILD.test(diagnosis.label)) : item.source.origin === "ssot" && catalogStats().names.has(item.source.title)
-    ? own.includes(item.source.title) : [...tokens(item.source.title), ...words].some(word => named.has(word));
+    ? own.includes(item.source.title) : [...tokens(item.source.title), ...words].some(word => named.has(word)) || whole.some(name => ` ${tokens(item.source.title).join(" ")} | ${words.join(" ")} `.includes(name));
   // Another age group's text still names the drug (`words`), but no strength is read from it.
   const ofAge = (source: TheOracleGroundingBundle["evidence"][number]["source"], text: string) => typeof ageYears !== "number" ? text : !titleForAge(source.title, ageYears) ? " "
     : source.origin === "ssot" ? linesForAge(text, ageYears, childEntries.length > 0 && own.includes(source.title) && !childEntries.includes(source.title)) : text;
@@ -697,8 +779,9 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
   const carried = (text: string, among: { text: string }[], percent = true) => { const patterns = strengths(text, percent); return !patterns.length || among.some(p => patterns.every(pattern => pattern.test(p.text))); };
   const counted = new Map<number, { drug: string; dose: string }>();
   // The age only withholds: a count that another age group's line contradicts stays withheld, whatever is left without that line.
-  const ageless = typeof ageYears === "number" ? gateTherapy(therapy, bundle, diagnosis).report.drugs : undefined;
-  const drugs = therapy.regimen.map((r, i): GateDrug => {
+  const ageless = typeof ageYears === "number" ? gateTherapy(therapy, bundle, diagnosis, undefined, weightKg, true).report.drugs : undefined;
+  let ageMissing = false;
+  const decided = therapy.regimen.map((r, i): GateDrug => {
     const named = naming(r.drug);
     if (!named.length) return { drug: r.drug, dose: r.dose, status: "removed", evidenceIds: [] };
     if (unread(r.dose) || (ageless && ageless[i].status !== "verified")) return { drug: r.drug, dose: r.dose, status: "doseRemoved", evidenceIds: named.map(p => p.id) };
@@ -720,8 +803,22 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
       const labelled = (fitting: boolean) => naming(r.drug).some(p => p.about && p.ssot && states({ ...p, text: statedLines(p.everyAge, ageYears, fitting) }));
       if (labelled(false) && !labelled(true)) return { drug: r.drug, dose: r.dose, status: "doseRemoved", evidenceIds: named.map(p => p.id) };
     }
-    const dosing = dosingFor(r.drug).filter(states);
+    const given = givenBy(r, weightKg);
+    const dosing = dosingFor(r.drug).filter(p => {
+      if (!states(p)) return false;
+      const text = linesForGiven(p.text, p.ssot, given, part => states({ ...p, text: part }));
+      return text === p.text || states({ ...p, text });
+    });
     return dosing.length ? { drug: r.drug, dose: r.dose, status: "verified", evidenceIds: dosing.map(p => p.id) } : { drug: r.drug, dose: r.dose, status: "doseRemoved", evidenceIds: named.map(p => p.id) };
+  });
+  // With the age unknown, a dose that a title or a line keeps to one age group waits for the age: it must serve a child of five and an adult alike,
+  // unless the diagnosis itself names the group ("Pneumonia pada anak").
+  const labelled = ageGroup(diagnosis.label);
+  const anyAge = typeof ageYears !== "number" && !labelsOnly && decided.some(d => d.status === "verified") && bundle.evidence.some(e => ageGroup(e.source.title) || (e.source.origin === "ssot" && POPULATION.test(e.text))) ? (labelled ? [labelled === "adult" ? 40 : labelled === "child" ? 5 : 1 / 12] : [40, 5]).map(age => gateTherapy(therapy, bundle, diagnosis, age, weightKg, true).report.drugs) : [];
+  const drugs = decided.map((drug, i): GateDrug => {
+    if (drug.status !== "verified" || anyAge.every(other => other[i].status === "verified")) return drug;
+    ageMissing = true;
+    return { ...drug, status: "doseRemoved", evidenceIds: naming(drug.drug).map(p => p.id) };
   });
   const kept = therapy.regimen.filter((_, i) => drugs[i].status !== "removed");
   const shown = (r: AadiTherapy["regimen"][number]) => {
@@ -755,7 +852,7 @@ export function gateTherapy(therapy: AadiTherapy, bundle: TheOracleGroundingBund
     return [supported ? item : item + UNVERIFIED];
   });
   const gated: AadiTherapy = { forDiagnosis, regimen: kept.map(shown), interactions: safety(therapy.interactions), contraindications: safety(therapy.contraindications) };
-  const reason = kept.length ? "" : "Tidak ada obat yang indikasinya terverifikasi di Oracle.";
+  const reason = kept.length ? ageMissing ? AGE_MISSING : "" : "Tidak ada obat yang indikasinya terverifikasi di Oracle.";
   return { therapy: kept.length ? gated : undefined, report: { forDiagnosis, therapyRemoved: !kept.length, reason, drugs } };
 }
 
@@ -792,7 +889,7 @@ export function shownEntries(drugs: readonly GateDrug[], regimen: AadiTherapy["r
  * the tablet rule) a doseRemoved dose the current gate verifies from the same stored evidence is upgraded, so the report
  * never contradicts the dose shown. Each entry is compared with its own row (`rowsOfReport`), never with another row of the same drug;
  * without a row, no entry stays verified. `ageYears` is the case's age: a dose stated for another age group is not evidence. */
-export function applyTherapyGate(result: AadiResult, bundle: TheOracleGroundingBundle | undefined, stored?: EvidenceGateReport, ageYears?: number | null): { result: AadiResult; gate: EvidenceGateReport | undefined } {
+export function applyTherapyGate(result: AadiResult, bundle: TheOracleGroundingBundle | undefined, stored?: EvidenceGateReport, ageYears?: number | null, weightKg?: number | null): { result: AadiResult; gate: EvidenceGateReport | undefined } {
   if (!result.therapy) return { result, gate: stored };
   const likely = result.differential.likely[0];
   // A stored regimen is the gated one, its removed doses blank; they are gated again from the report's audit copy.
@@ -802,7 +899,7 @@ export function applyTherapyGate(result: AadiResult, bundle: TheOracleGroundingB
     // A tablet count stored as verified before short components were checked shows a name without them; the audit copy has the full one.
     return own?.dose && (r.dose ? dropsPart(own.drug) : own.status === "doseRemoved") ? { ...r, drug: own.drug, dose: own.dose } : r;
   });
-  const late = gateTherapy({ ...result.therapy, regimen }, bundle, likely && { icd10: likely.icd10, label: likely.label }, ageYears);
+  const late = gateTherapy({ ...result.therapy, regimen }, bundle, likely && { icd10: likely.icd10, label: likely.label }, ageYears, weightKg);
   if (!late.therapy) {
     const withoutTherapy = { ...result };
     delete withoutTherapy.therapy;

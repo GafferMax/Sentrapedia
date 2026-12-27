@@ -12,7 +12,7 @@ export interface AnalysisView {
   discussion: { facts: string[]; missing: string[]; note?: string };
   tiers: { key: "likely" | "alternatives" | "cannotMiss"; title: "Kemungkinan utama" | "Alternatif" | "Jangan terlewat"; items: { label: string; icd10: string; status: string; supporting: string[]; opposing: string[] }[] }[];
   nextSteps: { kind: "question" | "exam" | "test"; item: string; reason: string; indication?: string }[];
-  therapy?: { forDiagnosis: string; lines: { text: string; status: GateStatus; warning?: string }[]; interactions: string[]; contraindications: string[]; disposition?: string; removed?: string };
+  therapy?: { forDiagnosis: string; lines: { text: string; status: GateStatus; warning?: string }[]; interactions: string[]; contraindications: string[]; disposition?: string; removed?: string; withheld?: string };
   education: string[];
   citations: TheOracleReferenceItem[];
 }
@@ -33,7 +33,7 @@ export function analysisView(message: Pick<Message, "sourceText" | "content" | "
   const cited = [source.grounding, source.therapyGrounding, storedGate, source.catalogueGrounding] as const;
   const written = () => { const draft = (warnings: boolean) => aadiDraft(stored.result, traceId, createdAt, stored.data, focus, storedGate, warnings); const current = theOracleCitations(...cited, stored.result.therapy?.regimen); return [draft(true) + current, draft(false) + current, draft(false) + earlierTheOracleCitations(...cited)]; };
   if (!(message.originalContent === undefined ? written() : [message.originalContent]).includes(message.content)) return null;
-  const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding, source.catalogueGrounding), storedGate, stored.data.demographics.ageYears);
+  const { result, gate } = applyTherapyGate(stored.result, gateEvidence(source.therapyGrounding, source.grounding, source.catalogueGrounding), storedGate, stored.data.demographics.ageYears, stored.data.demographics.weightKg);
   return {
     ...(focus ? { focus } : {}),
     discussion: { facts: caseFacts(stored.data), missing: result.missingInformation, ...(result.reasoningNote?.trim() ? { note: result.reasoningNote.trim() } : {}) },
@@ -64,7 +64,7 @@ function therapyView(result: AadiResult, gate: EvidenceGateReport | undefined): 
   return { therapy: {
     forDiagnosis: `${therapy.forDiagnosis.label} (${therapy.forDiagnosis.icd10})`,
     lines, interactions: therapy.interactions, contraindications: therapy.contraindications,
-    ...(disposition ? { disposition } : {}),
+    ...(disposition ? { disposition } : {}), ...(gate?.reason ? { withheld: gate.reason } : {}),
   } };
 }
 

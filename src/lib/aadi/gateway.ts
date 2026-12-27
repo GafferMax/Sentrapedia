@@ -224,8 +224,8 @@ export function createAadiGateway(options: Options = {}) {
           const drafted = final.therapy;
           const entries = target && options.retrieveCatalogueGrounding ? catalogEntries(target) : [];
           // A failed lookup is logged and costs only the extra passages: the gate then runs on the searches alone, as before.
-          if (target && entries.length) catalogueDoses = await timed("retrieve_catalogue", async () => catalogueGrounding(drafted, gateEvidence(therapyGrounding, grounding), await options.retrieveCatalogueGrounding!(entries, caseData, target), target, caseData.demographics.ageYears), THERAPY_RESERVE_MS / 2).catch(() => undefined);
-          const gated = await timed("gate", async () => applyTherapyGate(final, gateEvidence(therapyGrounding, grounding, catalogueDoses), undefined, caseData.demographics.ageYears));
+          if (target && entries.length) catalogueDoses = await timed("retrieve_catalogue", async () => catalogueGrounding(drafted, gateEvidence(therapyGrounding, grounding), await options.retrieveCatalogueGrounding!(entries, caseData, target), target, caseData.demographics.ageYears, caseData.demographics.weightKg), THERAPY_RESERVE_MS / 2).catch(() => undefined);
+          const gated = await timed("gate", async () => applyTherapyGate(final, gateEvidence(therapyGrounding, grounding, catalogueDoses), undefined, caseData.demographics.ageYears, caseData.demographics.weightKg));
           evidenceGate = gated.gate;
           final = gated.result;
         }
