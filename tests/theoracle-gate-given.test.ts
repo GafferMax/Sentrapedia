@@ -55,6 +55,17 @@ describe("the patient's weight", () => {
     expect([at("anak, berat > 40 kg, maksimal 50 kg", [undefined], 3), at("anak, berat > 40 kg, maksimal 50 kg", [30, 45, 55])]).toEqual([[false], [false, true, false]]);
     expect(at("anak, berat > 40 kg", [42, 30, undefined], 6)).toEqual([true, false, false]);
     expect(at("anak, berat > 40 kg", [42], 3)).toEqual([false]);
+    expect(at("anak > 40 kg (bukan untuk < 20 kg)", [14, undefined], 3)).toEqual([false, false]);
+  });
+  it("leaves a child only the weight where an adult has the choice", () => {
+    expect([at("orang dewasa atau BB > 40 kg", [18, 45], 5), at("anak > 40 kg, atau dewasa", [18, 45], 5)]).toEqual([[false, true], [false, true]]);
+    expect(at("berat badan lebih dari 75 kg", [18, 25], 8)).toEqual([false, false]);
+  });
+  it("is not taken from a fitting line whose quote holds the other weight's dose", () => {
+    const quote = "10-15 kg: 200 mg; 22-35 kg: 600 mg";
+    const text = `Demam tifoid ## Dosis - obat: Obatuji; dosis: 200 mg; populasi: anak 10-15 kg; sumber: uji; kutipan: obatuji ${quote} - obat: Obatuji; dosis: 600 mg; populasi: anak 22-35 kg; sumber: uji; kutipan: obatuji ${quote}`;
+    const gated = (dose: string, kg: number) => gateTherapy({ forDiagnosis: dx, regimen: [{ drug: "Obatuji", dose, route: "", duration: "", note: "" }], interactions: [], contraindications: [] }, bundle("Demam tifoid uji", text, "ssot"), dx, 8, kg).report.drugs[0].status === "verified";
+    expect([gated("200 mg", 25), gated("600 mg", 25)]).toEqual([false, true]);
   });
   it("does not decide where the line gives a choice", () => expect(at("orang dewasa atau BB > 40 kg", [35], 40)).toEqual([true]));
 });
@@ -74,6 +85,11 @@ describe("an entry with the very code goes before its category", () => {
     expect(entries([["Malaria", "B50"], ["Malaria Serebral", "B50.0"]], "B50.0")).toEqual(["Malaria", "Malaria Serebral"]);
     expect(entries([["Pneumonia pada Anak", "J18"], ["Pneumonia Komuniti", "J18.9"]], "J18.9")).toEqual(["Pneumonia pada Anak", "Pneumonia Komuniti"]);
     expect(entries([["Diabetes Melitus Tipe 2", "E11"], ["Nefropati Diabetik", "E11.2"]], "E11.2")).toEqual(["Diabetes Melitus Tipe 2", "Nefropati Diabetik"]);
+  });
+  it("and a label that names the whole family keeps every site", () => {
+    const names: [string, string][] = [["Dermatofitosis", "B35, B35.0, B35.1, B35.3"], ["Tinea Kapitis", "B35.0"], ["Tinea Pedis", "B35, B35.3"], ["Tinea Uji", "X1"]];
+    expect(entries(names, "B35.0", "Dermatofitosis")).toEqual(["Dermatofitosis", "Tinea Kapitis", "Tinea Pedis"]);
+    expect(entries(names, "B35.0", "Tinea Kapitis")).toEqual(["Dermatofitosis", "Tinea Kapitis"]);
   });
   it("and everyday words count only as the whole name", () => {
     const before = [...catalogueIndex()], meta = catalogueMeta(), open = { icd10: "T14.2", label: "Fraktur Terbuka" };
@@ -127,5 +143,11 @@ describe("a dose the searches alone verify", () => {
     const at = (age: number) => { const own = catalogueGrounding(therapy, found, entry, dx, age); return [own?.evidence.map(e => e.evidenceId), gateTherapy(therapy, gateEvidence(found, own), dx, age).report.drugs[0].status]; };
     expect(gateTherapy(therapy, found, dx, 2).report.drugs[0].status).toBe("verified");
     expect([at(2), at(40)]).toEqual([[["E2"], "doseRemoved"], [undefined, "verified"]]);
+  });
+  it("is kept for an adult whom only a child's weight table in the entry would withhold it from", () => {
+    const tablets = { ...therapy, regimen: [{ ...therapy.regimen[0], dose: "2 tablet 1x" }] };
+    const searched = { ...found, evidence: [passage("E1", line("dosis: 2 tablet; frekuensi: 1x"))] };
+    const table = { ...found, evidence: [...searched.evidence, passage("E2", "Demam tifoid ## Terapi Anak dengan berat badan 10-15 kg: obatuji 2 tablet.")] };
+    expect(catalogueGrounding(tablets, searched, table, dx, 40)).toBeUndefined();
   });
 });
