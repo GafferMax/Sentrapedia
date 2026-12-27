@@ -151,6 +151,116 @@ def _text(value) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+# A stated absence ("Tidak ada perdarahan spontan") is a recorded finding only when the physician wrote it. The prompt
+# forbids adding one, yet the model did on beta (2026-12-28), so the case decides here. Indonesian wording only, as the
+# fast assessment writes it. When in doubt a finding stays: a real negative finding must not be lost.
+_ABSENT = re.compile(
+    r"\b(?:tidak|tak)\s+(?:ada(?:nya)?|ditemukan|terdapat|didapatkan|tampak|disertai|mengalami|dilaporkan|mengeluh(?:kan)?)\b|\btanpa\b|\bmenyangkal\b|^(?:tidak|tak)\b",
+    re.IGNORECASE,
+)
+_ABSENT_AFTER = re.compile(r"\s*(?:\(-\)|\(-/-\)|:?\s*\b(?:negatif|disangkal|tidak ada|tidak ditemukan))\s*\.?$", re.IGNORECASE)
+_CASE_ABSENT = re.compile(r"\b(?:tidak|tak|tdk|tanpa|menyangkal|belum|bukan|no|denies|without)\b", re.IGNORECASE)
+_VAGUE = frozenset(
+    ["ditemukan", "ada", "adanya", "nya", "tanda", "gejala", "riwayat", "keluhan", "manifestasi", "temuan", "yang", "pada", "di", "ke", "dari", "dengan", "saat", "ini", "sejak", "jelas", "khas", "spontan", "aktif", "akut", "berat", "ringan", "hebat", "signifikan", "lain", "lainnya", "nyata", "nyeri", "tekan", "pasien", "klinis", "fisik", "pemeriksaan", "dilaporkan", "disertai", "mengalami", "pernah"]
+)
+# Findings the case can settle in other words: a recorded value or a stated state.
+_SETTLED_BY = (
+    (r"hipotens|hipertens|syok|shock", "bloodPressure", r"\b(?:td|tensi|tekanan darah)\b"),
+    (r"takikardi|bradikardi|syok|shock", "heartRate", r"\b(?:nadi|hr)\b"),
+    (r"demam|febris|hipertermi|hipotermi", "temperature", r"\b(?:suhu|afebris)\b"),
+    (r"takipn|bradipn|distres|sesak", "respiratoryRate", r"\b(?:rr|napas|nafas)\b"),
+    (r"hipoks|desaturas|sianosis", "spo2", r"\b(?:spo2|saturasi)\b"),
+    (r"kesadaran", "gcs", r"\b(?:compos|cm|sadar|gcs)\b"),
+    (r"trombosit", "", r"trombosit|plt"),
+    (r"leuko", "", r"leukosit|wbc"),
+    (r"anemi", "", r"\bhb\b|hemoglobin|anemis|konjungtiva"),
+    (r"hiperglikemi|hipoglikemi", "", r"\b(?:gds|gdp|gula|glukosa)\b"),
+    (r"diare|konstipasi", "", r"\bbab\b"),
+    (r"disuri|hematuri|poliuri|oliguri", "", r"\bbak\b|kencing|urin"),
+    (r"defans|peritoni", "", r"supel"),
+    (r"dehidrasi", "", r"turgor|mukosa"),
+    (r"ronki|ronkhi|wheezing", "", r"vesikuler"),
+)
+
+
+def _finding_words(text: str) -> list[str]:
+    found = [word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 2 and word not in _FILLER]
+    return [word for word in found if word not in _VAGUE] or [word for word in found if word in ("nyeri", "tekan")]
+
+
+def _same(a: str, b: str) -> bool:
+    return a == b or (min(len(a), len(b)) >= 5 and a[:5] == b[:5])
+
+
+def _names_first(statement: str, absent: re.Match) -> bool:
+    """"kejang tidak ada", "Ruam: TIDAK DITEMUKAN", "Batuk: tidak": nothing is named after the word of absence."""
+    return not _finding_words(statement[absent.end():])
+
+
+def _case_statements(case: dict) -> tuple[str, set[str]]:
+    """Everything the physician wrote, in lower case, and the words standing in a stated absence."""
+    anamnesis = case.get("anamnesis") or {}
+    parts = [case.get("chiefComplaint") or "", anamnesis.get("freeText") or ""]
+    parts += [line for field in ("physicalExam", "knownConditions", "allergies") for line in case.get(field, [])]
+    parts += [f"{pair['question'].rstrip(' ?')}: {pair['answer']}" for pair in anamnesis.get("qa", [])]
+    parts += [f"{result['name']}: {result['value']}" for result in case.get("results", [])]
+    absent: set[str] = set()
+    for sentence in re.split(r"[;\n]|[.!?](?!\d)", "\n".join(parts)):
+        found = _CASE_ABSENT.search(sentence)
+        if found:
+            absent.update(_finding_words(sentence if _names_first(sentence, found) else sentence[found.start():]))
+        if re.search(r"\bdisangkal\b", sentence, re.IGNORECASE):
+            absent.update(_finding_words(sentence))
+        for clause in sentence.split(","):
+            found = _CASE_ABSENT.search(clause)
+            if re.search(r"\(-|-\)|\bnegatif\b|\bnormal\b", clause, re.IGNORECASE) or (found and _names_first(clause, found)):
+                absent.update(_finding_words(clause))
+    return "\n".join(parts).lower(), absent
+
+
+def _settled(finding: str, case: dict, text: str) -> bool:
+    vitals = case.get("vitals", {})
+    recorded = set(vitals) | ({"bloodPressure"} if "systolic" in vitals else set())
+    return any(re.search(term, finding, re.IGNORECASE) and (vital in recorded or re.search(words, text)) for term, vital, words in _SETTLED_BY)
+
+
+def stated_absences(evidence: list[dict], case: dict) -> tuple[list[dict], list[str]]:
+    """The evidence without absences the case never states, and those absences as findings still to be recorded."""
+    text, absent = _case_statements(case)
+    written = re.findall(r"[a-z0-9]+", text)
+    unstated: list[str] = []
+
+    def keep(item: str) -> str:
+        after, found = _ABSENT_AFTER.search(item), _ABSENT.search(item)
+        if after and item[: after.start()].strip():
+            head, lead, body, plain = "", "", item[: after.start()], False
+        elif found:
+            head, lead, body = item[: found.start()], found.group(0), item[found.end():]
+            plain = " " not in lead.strip() and lead.lower() in ("tidak", "tak")
+        else:
+            return item
+        if re.search(r"\b(?:data|informasi|hasil)\b", body, re.IGNORECASE):
+            return item
+        kept, dropped = [], []
+        for finding in re.split(r"\s*(?:,|/|\batau\b|\bdan\b|\bmaupun\b)\s*", body.strip(" .:")):
+            words = _finding_words(finding)
+            # A bare "tidak" can also open a complaint ("Tidak bisa BAB"), so there any mention in the case keeps it.
+            known = [*absent, *(written if plain else ())]
+            backed = not words or any(_same(word, other) for word in words for other in known) or _settled(finding, case, text)
+            (kept if backed else dropped).append(finding.strip())
+        if not dropped:
+            return item
+        unstated.extend(dropped)
+        if not kept:
+            return head.strip(" ,;")
+        return f"{head}{lead} {', '.join(kept)}" if lead else f"{', '.join(kept)}{item[after.start():]}"
+
+    checked = [
+        {**entry, **{side: [kept for kept in map(keep, entry[side]) if kept] for side in ("supporting", "opposing")}} for entry in evidence
+    ]
+    return checked, list(dict.fromkeys(unstated))
+
+
 def apply(assessment: dict, case: dict) -> tuple[dict, list[str]]:
     """Return the contract fields after the checks, plus notes for the audit log. The report's optional fields
     (discriminators, status, indication, reasoningNote) are kept only when filled, so an answer without them
@@ -190,6 +300,14 @@ def apply(assessment: dict, case: dict) -> tuple[dict, list[str]]:
         {**entry, "icd10": kept_codes[entry["icd10"]]} for entry in assessment["evidence"] if entry["icd10"] in kept_codes
     ]
 
+    evidence, unstated = stated_absences(evidence, case)
+    missing = list(assessment["missingInformation"])
+    asked = [*missing, *(action["item"] for action in assessment["nextBestActions"])]
+    for finding in unstated:
+        notes.append("evidence: removed an absence the case does not state")
+        if not any(_same(word, other) for line in asked for other in _finding_words(line) for word in _finding_words(finding)):
+            missing.append(f"Belum tertulis di kasus: {finding}")
+
     capabilities = case["facilityCapabilities"]
     actions = []
     for action in assessment["nextBestActions"]:
@@ -204,7 +322,7 @@ def apply(assessment: dict, case: dict) -> tuple[dict, list[str]]:
     fields = {
         "differential": differential,
         "evidence": evidence,
-        "missingInformation": assessment["missingInformation"],
+        "missingInformation": missing,
         "nextBestActions": actions,
         "disposition": assessment["disposition"],
         "unfilled": unfilled,

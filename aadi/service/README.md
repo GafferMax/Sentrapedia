@@ -20,7 +20,8 @@ AADI's patient simulator, FHIR server or Qdrant. Upstream files are not modified
 5. Call 2: structured assessment in the contract's shape (default `gpt-4o`, strict JSON schema).
 6. Deterministic post-checks: ICD-10 codes against `data/icd10.json` (invalid codes removed and
    listed), sex/pregnancy rules from `rules/sex_icd_ranges.json`, tests missing from
-   `facilityCapabilities` kept with "Not available here; consider referral."
+   `facilityCapabilities` kept with "Not available here; consider referral.", absences the case never
+   states ("Tidak ada ruam") moved from the evidence to the missing information.
 7. Response validation against the contract, audit log, answer.
 
 Every failure after the request is accepted is HTTP 200 with `status: "unavailable"` and an
