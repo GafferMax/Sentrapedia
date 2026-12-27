@@ -49,6 +49,13 @@ describe("analysisView", () => {
     const edited = { ...aadiMessage(analysisFixture), content: "# diedit" };
     expect(analysisView(edited)).toBeNull();
   });
+  it("asks for the age where only that keeps a dose back", () => {
+    const line = (drug: string, group: string) => `- obat: ${drug}; dosis: 500 mg;${group} sumber: uji; kutipan: uji`;
+    const evidence = bundle([["P001-001", `Nama keluaran uji ${line("parasetamol", "")} ${line("amoksisilin", " populasi: dewasa;")}`]]);
+    const ofAge = (ageYears: number | null) => analysisView(aadiMessage({ ...analysisFixture, case: { ...caseData, demographics: { ...caseData.demographics, ageYears } }, therapyGrounding: { ...evidence, evidence: evidence.evidence.map(e => ({ ...e, source: { ...e.source, origin: "ssot" } })) } }))!.therapy!;
+    expect(ofAge(null).withheld).toMatch(/Umur pasien belum diisi/);
+    expect(ofAge(30).withheld).toBeUndefined();
+  });
   it("shows why therapy is withheld when the gate removed it", () => {
     const view = analysisView(aadiMessage({ ...analysisFixture, therapyGrounding: undefined, grounding: bundle([["P009-001", "Tidak menyebut obat apa pun"]]) }))!;
     expect(view.therapy?.lines).toEqual([]);

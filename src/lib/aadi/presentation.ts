@@ -148,7 +148,7 @@ function deriveContent(message: ContentSource): string {
     if (Array.isArray(source.catalogue)) addCatalogueRecords(source.catalogue.filter(validDisease));
     // Saved therapy is gated again with the current gate against its stored bundle, as the gateway does: a draft saved before
     // the gate holds the model's doses unchecked, and an earlier gate may have verified a dose a later one rejects.
-    const { result, gate } = applyTherapyGate(analysis.result, gateEvidence(therapyGrounding, grounding, catalogueGrounding), stored, analysis.data.demographics.ageYears);
+    const { result, gate } = applyTherapyGate(analysis.result, gateEvidence(therapyGrounding, grounding, catalogueGrounding), stored, analysis.data.demographics.ageYears, analysis.data.demographics.weightKg);
     return aadiDraft(result, source.traceId, source.createdAt, analysis.data, message.mode ? aadiFocus(message.mode) : undefined, gate) + theOracleCitations(grounding, therapyGrounding, gate, catalogueGrounding, result.therapy?.regimen);
   } catch { return message.content; }
 }
