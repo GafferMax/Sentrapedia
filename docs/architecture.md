@@ -114,8 +114,8 @@ There are **three similar names** and they are different things:
 
 | Folder | What it is |
 | --- | --- |
-| `theoracle/` | The search machinery: the single source of clinical facts (`ssot/`, 346 entries), the guideline-library passages (`theoracle/library/library-chunks.jsonl`, read-only source for the chunk build), the passages (`index/chunks.jsonl`, 17,965), and the embedding model (`model/`, 1.2 GB, gitignored). |
-| `oracle/` | The disease catalogue shown in the library screen (340 diseases, derived from the source of facts). Not a search index. |
+| `theoracle/` | The search machinery: the single source of clinical facts (`ssot/`, 392 entries), the guideline-library passages (`theoracle/library/library-chunks.jsonl`, read-only source for the chunk build), the passages (`index/chunks.jsonl`, 17,965), and the embedding model (`model/`, 1.2 GB, gitignored). |
+| `oracle/` | The disease catalogue shown in the library screen (386 diseases, derived from the source of facts). Not a search index. |
 | `oracle-ii/` | A dead leftover. Two untracked scratch files. Still listed in the private-paths list. |
 
 Rule: **clinical facts are edited only in the SSOT** (`theoracle/ssot/sentrapedia-knowledge-ssot.json`). Everything else is regenerated.

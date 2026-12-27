@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyTherapyGate, gateEvidence, gateTherapy, unstrength } from "../src/lib/theoracle-evidence-gate";
 import { THEORACLE_GROUNDING_CAPABILITY, type TheOracleGroundingBundle } from "../src/lib/theoracle-grounding-types";
 import type { AadiResult, AadiTherapy } from "../src/lib/aadi/contract";
+import { catalogueIndex, catalogueMeta, setCatalogueIndex } from "../src/lib/theoracle";
 import { withCatalog, withSsot } from "./private-data";
 
 // A plain string is a passage from a pneumonia document; { title, text } sets the document title.
@@ -806,5 +807,27 @@ describe("a drug written twice keeps each row's own verdict", () => {
     expect(doses(second)).toEqual([["dewasa", "3x500mg"]]);
     const third = applyTherapyGate(second.result, evidence, second.gate);
     expect(verdicts(third)?.[0]).toEqual(["3x900mg", "doseRemoved"]);
+  });
+});
+
+describe("a child's entry in the catalogue", () => {
+  const status = (names: [string, string][]) => {
+    const before = [...catalogueIndex()], meta = catalogueMeta();
+    setCatalogueIndex(names.map(([nama, kode], i) => ({ id: i + 1, nama, kode, kategori: "Uji", skdi: null })) as Parameters<typeof setCatalogueIndex>[0], meta!);
+    try { return gateTherapy(therapy([drug("Amoxicillin", "3x500mg")]), bundle({ title: "pedoman.pdf", text: "Pneumonia: amoksisilin 500 mg 3 kali sehari." }), pneumonia).report.drugs[0].status; }
+    finally { setCatalogueIndex(before as Parameters<typeof setCatalogueIndex>[0], meta!); }
+  };
+  const adult: [string, string][] = [["Pneumonia Aspirasi", "J69.0"], ["Pneumonia Komuniti", "J18"]];
+  it("does not make the disease's own name a common word", () => expect(status([...adult, ["Pneumonia pada Anak", "J18"]])).toBe("verified"));
+  it("counts when no other entry shares its category", () => expect(status([...adult, ["Pneumonia pada Anak", "P23"]])).toBe("doseRemoved"));
+});
+
+describe("everyday words in a catalogue name", () => {
+  it("do not make a passage about that disease", () => {
+    const before = [...catalogueIndex()], meta = catalogueMeta(), zygomycosis = { icd10: "B46.8", label: "Zigomikosis Subkutan" };
+    setCatalogueIndex([{ id: 1, nama: "Zigomikosis Subkutan", kode: "B46.8", kategori: "Uji" }] as Parameters<typeof setCatalogueIndex>[0], meta!);
+    const status = (text: string) => gateTherapy({ ...therapy([drug("Adrenalin", "1x0,3mg")]), forDiagnosis: zygomycosis }, bundle({ title: "pedoman.pdf", text }), zygomycosis).report.drugs[0].status;
+    try { expect([status("Adrenalin 0,3 mg subkutan."), status("Zigomikosis: adrenalin 0,3 mg.")]).toEqual(["doseRemoved", "verified"]); }
+    finally { setCatalogueIndex(before as Parameters<typeof setCatalogueIndex>[0], meta!); }
   });
 });

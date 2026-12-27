@@ -192,12 +192,19 @@ const catalogStats = () => {
   const entries = catalogueIndex();
   if (counted?.entries !== entries) {
     const counts = new Map<string, number>();
-    entries.forEach(d => new Set(tokens(d.nama)).forEach(word => counts.set(word, (counts.get(word) ?? 0) + 1)));
+    const category = (d: CatalogueEntry) => d.kode.split(",").map(code => code.trim().slice(0, 3));
+    entries.forEach(d => {
+      const words = new Set(tokens(d.nama));
+      // A child's entry is not another disease when an entry of the same ICD-10 category has the word: "Pneumonia pada Anak" beside "Pneumonia Komuniti".
+      const again = words.has("anak") ? entries.filter(other => other !== d && !tokens(other.nama).includes("anak") && category(other).some(code => category(d).includes(code))) : [];
+      const repeated = new Set(again.flatMap(other => tokens(other.nama)));
+      words.forEach(word => { if (!repeated.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1); });
+    });
     counted = { entries, counts, names: new Set(entries.map(d => d.nama)) };
   }
   return counted;
 };
-const GENERIC = new Set(["kronis", "infeksi", "tanpa", "dengan", "komplikasi", "lain", "lainnya", "pada", "anak", "dewasa", "umum", "tidak", "lokasi", "spesifik", "acute", "chronic", "disease", "infection", "syndrome", "disorder", "without", "complication", "unspecified", "specified", "other", "status", "type", "tipe", "primer", "sekunder", "adult", "child", "fever", "signs", "warning", "human", "virus", "organism", "origin", "site", "acquired", "upper", "lower", "tract", "essential", "primary", "secondary", "mild", "moderate", "severe", "recurrent", "bacterial", "viral", "elsewhere", "classified", "presumed", "nos", "nec"].map(spell));
+const GENERIC = new Set(["diabetes", "melitus", "subkutan", "bayi", "tangan", "skin", "shock", "toxic", "mendadak", "gelisah", "fenomena", "kongenital", "maligna", "spinalis", "kronis", "infeksi", "tanpa", "dengan", "komplikasi", "lain", "lainnya", "pada", "anak", "dewasa", "umum", "tidak", "lokasi", "spesifik", "acute", "chronic", "disease", "infection", "syndrome", "disorder", "without", "complication", "unspecified", "specified", "other", "status", "type", "tipe", "primer", "sekunder", "adult", "child", "fever", "signs", "warning", "human", "virus", "organism", "origin", "site", "acquired", "upper", "lower", "tract", "essential", "primary", "secondary", "mild", "moderate", "severe", "recurrent", "bacterial", "viral", "elsewhere", "classified", "presumed", "nos", "nec"].map(spell));
 // The distinctive words of the diagnosis label and of the TheOracle catalog names for its code.
 // Short capitals such as HIV count too, but not Roman numerals (stage II) or the words of a label written all in capitals.
 // ICD-10 2010 (the BPJS list) codes haemorrhoids I84; the catalog uses the later K64. Guidelines write ODHA (orang dengan HIV/AIDS) for HIV,
