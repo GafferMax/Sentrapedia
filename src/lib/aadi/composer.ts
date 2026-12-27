@@ -1,6 +1,7 @@
 import type { ModeId } from "../drafts";
 import { isSeedPatientNote, newId, type Encounter, type Message, type Patient } from "../workspace";
 import type { ReviewItem } from "../workflow";
+import { bodySizeWords } from "../normal-exam";
 import { emptyCase, type AadiAnalysis } from "./contract";
 import { aadiMessage } from "./presentation";
 
@@ -86,15 +87,37 @@ export function caseMismatch(typed: Partial<CaseFields>, known: KnownCase): "sex
   return a !== undefined && b !== undefined && Math.abs(a - b) > 1 ? "age" : null;
 }
 
-/** The case an encounter already holds, for a mode sent without new text ("Catatan Klinis" right after an analysis): the
- *  newest text that says who the patient is, plus what was typed after it. Repeats are left out. */
-export function encounterCase(encounter?: Pick<Encounter, "messages">): string {
+/** The texts of the case an encounter already holds: the newest one that says who the patient is, plus what was typed
+ *  after it. Repeats are left out. */
+function caseTexts(encounter?: Pick<Encounter, "messages">): string[] {
   const typed = [...new Set((encounter?.messages ?? []).filter((message) => message.role === "user").map((message) => message.content.trim()).filter(Boolean))];
-  const start = typed.findLastIndex((text) => { const { age, sex } = readCaseFields(text); return Boolean(age || sex); });
-  return typed.slice(Math.max(start, 0)).join("\n");
+  return typed.slice(Math.max(typed.findLastIndex(namesPatient), 0));
+}
+const namesPatient = (text: string) => { const { age, sex } = readCaseFields(text); return Boolean(age || sex); };
+/** That case as one text, for a mode sent without new text ("Catatan Klinis" right after an analysis). */
+export const encounterCase = (encounter?: Pick<Encounter, "messages">): string => caseTexts(encounter).join("\n");
+/** True when the typed text adds to the encounter's case ("trombosit 90.000") instead of stating a patient of its own. */
+export function addsToCase(text: string, encounter?: Pick<Encounter, "messages">): boolean {
+  return !!text.trim() && !namesPatient(text) && caseTexts(encounter).length > 0;
+}
+/** What an analysis is given: the typed text, after the case it adds to. A later value replaces an earlier one. */
+export function analysisCase(text: string, encounter?: Pick<Encounter, "messages">): { text: string; fields: CaseFields; weightKg?: number } {
+  const typed = text.trim(), held = addsToCase(typed, encounter) ? caseTexts(encounter) : [];
+  const added = typed !== held.join("\n") && !held.includes(typed);
+  const parts = held.length ? [...held, ...(added ? [typed] : [])] : [typed];
+  return {
+    text: held.length && added ? `${held.join("\n")}\nTemuan tambahan: ${typed}` : parts.join("\n"),
+    fields: Object.assign(emptyCaseFields(), ...parts.map(readCaseFields)) as CaseFields,
+    weightKg: parts.map(readWeight).findLast((weight) => weight !== undefined),
+  };
+}
+/** The body weight typed in the text ("BB 65 kg"), within the range the case accepts. */
+function readWeight(text: string): number | undefined {
+  const value = new RegExp(bodySizeWords.find(([id]) => id === "anthro.weight")![1], "i").exec(text)?.[1];
+  return value ? within(Number(value.replace(",", ".")), 0.3, 400) : undefined;
 }
 
-export function composerCase(prompt: string, context: string, patient?: Pick<Patient, "age" | "sex" | "notes"> & Partial<Pick<Patient, "name" | "id">>, fields?: CaseFields) {
+export function composerCase(prompt: string, context: string, patient?: Pick<Patient, "age" | "sex" | "notes"> & Partial<Pick<Patient, "name" | "id">>, fields?: CaseFields, weightKg?: number) {
   const data = emptyCase();
   data.chiefComplaint = prompt.trim();
   const age = patient?.age.trim() ?? "";
@@ -103,6 +126,7 @@ export function composerCase(prompt: string, context: string, patient?: Pick<Pat
   data.demographics.sex = sex === "male" || sex === "m" ? "M" : sex === "female" || sex === "f" ? "F" : "unknown";
   const history = [context.trim() && `Konteks Encounter\n${context}`, patient?.notes.trim() && !isSeedPatientNote(patient.notes) && `Catatan kasus\n${patient.notes}`].filter(Boolean).join("\n\n");
   if (history) data.anamnesis.freeText = history;
+  if (weightKg !== undefined) data.demographics.weightKg = weightKg;
   // A value in the strip wins over the saved patient; an unreadable one is not sent.
   if (fields) {
     const typedAge = ageOf(fields.age);

@@ -13,7 +13,7 @@ import type { PersonalTemplate } from "../lib/workflow";
 import type { Encounter, Settings } from "../lib/workspace";
 import { useDictation } from "./use-dictation";
 
-interface Props { prompt: string; onPrompt: (value: string) => void; mode: ModeId; onMode: (mode: ModeId) => void; settings: Settings; onModel: (model: Settings["model"]) => void; context: string; onContext: () => void; onScribe: () => void; encounter?: Pick<Encounter, "messages">; patientName?: string; templates: PersonalTemplate[]; favorites: string[]; templateKey: string | null; onTemplate: (key: string) => void; onSubmit: () => void; /** Only the mode's opening is written and the encounter has a case: sending uses that case. */ reusesCase?: boolean; busy: boolean; aadiEnabled?: boolean; analysisError?: string; analysisNoMatch?: boolean; onCancelAnalysis?: () => void; onFallback?: () => void; mismatch?: { onNew: () => void; onKeep: () => void } | null }
+interface Props { prompt: string; onPrompt: (value: string) => void; mode: ModeId; onMode: (mode: ModeId) => void; settings: Settings; onModel: (model: Settings["model"]) => void; context: string; onContext: () => void; onScribe: () => void; encounter?: Pick<Encounter, "messages">; patientName?: string; templates: PersonalTemplate[]; favorites: string[]; templateKey: string | null; onTemplate: (key: string) => void; onSubmit: () => void; /** Only the mode's opening is written and the encounter has a case: sending uses that case. */ reusesCase?: boolean; /** The typed text names no patient, so an analysis reads it with the encounter's case. */ addsToCase?: boolean; busy: boolean; aadiEnabled?: boolean; analysisError?: string; analysisNoMatch?: boolean; onCancelAnalysis?: () => void; onFallback?: () => void; mismatch?: { onNew: () => void; onKeep: () => void } | null }
 
 const builtInSlashOptions = [...new Set(modeCategories.flatMap((group) => group.modes))].map((id) => {
   const label = modes.find((item) => item.id === id)!.label;
@@ -81,6 +81,7 @@ export function Composer(props: Props) {
     <ChipRow encounter={props.encounter} mode={props.mode} templateKey={props.templateKey} templates={props.templates} busy={props.busy} onChip={chip}/>
     {dictation.error &&<div className="composer-analysis"><p className="form-warning" role="alert">{dictation.error}</p></div>}
     {props.reusesCase && <p className="form-hint" role="status">Kirim langsung untuk memakai kasus di encounter ini, atau tulis kasus lain.</p>}
+    {props.aadiEnabled && props.addsToCase && <p className="form-hint" role="status">Dianalisis bersama kasus di encounter ini. Untuk pasien lain, pilih Baru.</p>}
     {props.aadiEnabled && <p className="form-hint">Sebelum mengirim ke layanan AI, hapus identitas pasien dari pertanyaan, catatan, dan konteks.</p>}
     {props.mismatch && <div className="composer-analysis"><p className="form-warning" role="alert">Data usia/jenis kelamin berbeda dari encounter ini. <button type="button" className="text-button" onClick={props.mismatch.onNew}>Kasus baru</button> <button type="button" className="text-button" onClick={props.mismatch.onKeep}>Tetap di encounter ini</button></p></div>}
     {/* No relevant guideline passage: retrying the same text gives the same answer, so the doctor is asked to add findings instead. */}
