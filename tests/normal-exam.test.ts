@@ -141,6 +141,12 @@ describe("the local SOAP draft", () => {
     expect(text).toContain("## Teks sumber (verbatim)\nDemam 3 hari, laki-laki 4 tahun\nTenggorok: faring hiperemis (+)");
   });
 
+  it("takes a changed vital sign out of the complaint and into its row", () => {
+    const text = draft("Laki-laki 34 tahun, demam 5 hari, lidah kotor. TD 120/80 mmHg turun menjadi 80/50 mmHg, suhu sekarang 38,2.");
+    expect(section(text, "Keluhan Utama")).toBe("Demam sejak 5 hari disertai lidah kotor.");
+    expect(text).toContain("80/50 mmHg");
+    expect(text).not.toContain("120/80");
+  });
   // Beta check, 2026-12-28: a case typed in full sentences came out as "Tidak ada alergi obat. dan . Nyeri tekan".
   it("keeps full sentences whole and files the weight and the allergy statement", () => {
     const text = draft("Laki-laki 34 tahun, BB 65 kg, demam 5 hari naik turun, lidah kotor. Tidak ada batuk. Tidak ada alergi obat. TD 120/80, nadi 84, RR 20, suhu 38,9, SpO2 98%. Nyeri tekan epigastrium ringan.");

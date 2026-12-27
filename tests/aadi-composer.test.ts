@@ -131,6 +131,16 @@ describe("the case an encounter already holds", () => {
     expect(analysisCase("BB 64 kg", open).text).toBe(encounterCase(open));
     expect(analysisCase(encounterCase(open), open).text).toBe(encounterCase(open));
   });
+  it("reads the present value when the doctor says it changed", () => {
+    const open = holding("Pria 40 tahun, TD 120/80, nadi 84, suhu 38,9, RR 20, SpO2 98%");
+    const fields = (text: string) => analysisCase(text, open).fields;
+    expect(fields("Suhu sekarang 38,2")).toMatchObject({ temperature: "38,2", bp: "120/80" });
+    expect(fields("TD sekarang: 80/50, nadi saat ini 124, RR kini 28, saturasi hari ini 91%")).toMatchObject({ bp: "80/50", heartRate: "124", respiratoryRate: "28", spo2: "91" });
+    expect(fields("suhu tubuh turun dari 38,9 menjadi 37,5")).toMatchObject({ temperature: "37,5" });
+    expect(fields("TD 120/80 mmHg turun menjadi 80/50 mmHg")).toMatchObject({ bp: "80/50" });
+    // An amount of change, a past value or a duration is not the present value.
+    expect(fields("nadi naik 20, suhu kemarin 40, suhu turun sejak 12 jam, RR sekarang 5 hari cepat")).toMatchObject({ heartRate: "84", temperature: "38,9", respiratoryRate: "20" });
+  });
   it("never mixes a text that names its own patient, or a first case, with another", () => {
     const open = holding("Pria 40 tahun, BB 65 kg, demam");
     expect(addsToCase("Wanita 30 tahun, batuk", open)).toBe(false);

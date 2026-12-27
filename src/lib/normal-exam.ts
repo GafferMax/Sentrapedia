@@ -100,11 +100,16 @@ const measured: [string, keyof CaseFields][] = [["vitals.bp", "bp"], ["vitals.hr
 const decimal = (value: string | undefined) => { const found = value && /\d+(?:[.,]\d+)?/.exec(value)?.[0]; return found ? Number(found.replace(",", ".")) : undefined; };
 const comma = (value: number) => String(value).replace(".", ",");
 
+const written = String.raw`\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?\s*(?:°?\s*C\b|mmHg|%|kg|cm|(?:x|kali)?\s*\/?\s*(?:menit|mnt))?`;
+/** What may stand between a measurement's label and its present value: "suhu sekarang 38,2", "TD 120/80 turun menjadi
+ *  80/50". An amount of change ("nadi naik 20") or a past value ("suhu kemarin 40") never fits. */
+export const toPresentValue = String.raw`(?:\s+(?:tubuh|badan|sekarang|saat ini|kini|hari ini))*(?:\s*[:=]?\s*(?:(?:(?:dari\s+)?${written}\s*,?\s*)?(?:naik|turun)|(?:naik|turun)?\s*dari\s+${written})?\s*(?:menjadi|jadi)\b)?\s*[:=]?\s*`;
+
 /** Weight and height written inside a sentence ("BB 65 kg", "TB 170 cm"). The unit is required, so "TB" for tuberculosis
  *  never counts, and neither does a change in weight ("BB turun 5 kg", "BB 5 kg turun"). */
 export const bodySizeWords: [id: string, pattern: string][] = [
-  ["anthro.weight", String.raw`\b(?:BB|berat badan)\s*[:=]?\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*kg\b(?!\s*(?:turun|naik))`],
-  ["anthro.height", String.raw`\b(?:TB|tinggi badan)\s*[:=]?\s*(\d{2,3}(?:[.,]\d)?)\s*cm\b`],
+  ["anthro.weight", String.raw`\b(?:BB|berat badan)${toPresentValue}(\d{1,3}(?:[.,]\d{1,2})?)\s*kg\b(?!\s*(?:turun|naik))`],
+  ["anthro.height", String.raw`\b(?:TB|tinggi badan)${toPresentValue}(\d{2,3}(?:[.,]\d)?)\s*cm\b`],
 ];
 
 /** What the doctor typed for each line (labelled lines, then the strip's vitals), the lines consumed, and the exam text. */
