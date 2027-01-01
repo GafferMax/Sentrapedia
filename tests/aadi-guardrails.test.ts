@@ -21,7 +21,7 @@ function hanging(costUsd = 0.01) {
 const limitsOf = (overrides: Partial<Parameters<typeof createAnalysisLimits>[0]> = {}) => {
   const events: Record<string, unknown>[] = [];
   const store = createMemoryLimitsStore();
-  return { store, events, limits: createAnalysisLimits({ store, quota: "2", dailyBudgetUsd: 1, holdUsd: 0.2, now: () => new Date("2026-11-17T03:00:00Z"), log: entry => events.push(entry), ...overrides }) };
+  return { store, events, limits: createAnalysisLimits({ store, quota: "2", userBudgetPercent: "100", dailyBudgetUsd: 1, holdUsd: 0.2, now: () => new Date("2026-11-17T03:00:00Z"), log: entry => events.push(entry), ...overrides }) };
 };
 
 it("accepts the request byte limit and rejects one more byte before calling the engine", async () => {
@@ -132,8 +132,24 @@ describe("daily quota and shared budget at the gateway", () => {
     expect(again.ok).toBe(true);
     if (again.ok) await again.settle(0, false);
     // 0.05 is on the day and no hold is left: 0.45 more fits, a cent beyond that does not.
-    expect(await store.admit("user_x", "2026-11-17", 5, 0.45, 0.5)).toBe("admitted");
-    expect(await store.admit("user_y", "2026-11-17", 5, 0.01, 0.5)).toBe("budget");
+    expect(await store.admit("user_x", "2026-11-17", 5, 5, 0.45, 0.5)).toBe("admitted");
+    expect(await store.admit("user_y", "2026-11-17", 5, 5, 0.01, 0.5)).toBe("budget");
+  });
+
+  it("books the step's cap to the person's share when they cancel a running analysis", async () => {
+    const { limits, store } = limitsOf({ quota: "2", dailyBudgetUsd: 1, holdUsd: 0.1, userBudgetPercent: "30" });
+    let calls = 0;
+    // An engine that answers only by stopping when the caller hangs up, like a model call still running.
+    const fetchFn: typeof fetch = (_url, init) => { calls++; return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })); };
+    const gateway = createAadiGateway({ log: () => undefined, token: "test", maxCostUsd: 0.1, limits, fetchFn });
+    const cancelOne = async () => { const abort = new AbortController(); const running = gateway.step(post(abort.signal), "user_a"); await tick(); abort.abort(); return running; };
+    for (let n = 0; n < 3; n++) expect((await cancelOne()).status).toBe(499);
+    const fourth = await gateway.step(post(), "user_a");
+    expect(fourth.status).toBe(429); expect(await code(fourth)).toBe("QUOTA_EXCEEDED");
+    expect(calls).toBe(3);
+    // The quota place came back each time; the money did not. Everyone else keeps the remaining 0.7.
+    expect(await store.used("user_a", "2026-11-17")).toEqual({ analyses: 0, spentUsd: 0.3 });
+    expect(await store.admit("user_b", "2026-11-17", 2, 5, 0.7, 1)).toBe("admitted");
   });
 
   it("runs nothing when the limits cannot be checked", async () => {

@@ -110,8 +110,16 @@ export function createAadiGateway(options: Options = {}) {
       }
       // What the engine reported as spent so far, and whether an answer went out: the two facts settle needs.
       // unmergedTherapyUsd is the cost of a therapy step whose answer was not used: it is on no result's cost line,
-      // but the money was spent.
-      let spentUsd = 0; let unmergedTherapyUsd = 0; let completed = false;
+      // but the money was spent. unansweredUsd is the cap of a step this request stopped waiting for (cancel or time
+      // limit): the engine never reports its cost, and its own ledger books up to that cap.
+      let spentUsd = 0; let unmergedTherapyUsd = 0; let unansweredUsd = 0; let completed = false;
+      const paidStep = async (path: string, body: unknown, signal: AbortSignal): Promise<unknown> => {
+        unansweredUsd += maxCostUsd;
+        let answered = true;
+        try { return await postService(path, body, signal); }
+        catch (error) { answered = !signal.aborted; throw error; }
+        finally { if (answered) unansweredUsd -= maxCostUsd; }
+      };
       running++;
       const controller = new AbortController(); let timedOut = false;
       const cancel = () => controller.abort(); request.signal.addEventListener("abort", cancel, { once: true });
@@ -151,7 +159,7 @@ export function createAadiGateway(options: Options = {}) {
         if (options.retrieveGrounding && !validTheOracleGrounding(grounding)) throw new TheOracleGroundingError("THEORACLE_UNAVAILABLE", "Referensi Oracle tidak dapat diverifikasi.");
         controller.signal.throwIfAborted();
         let result: unknown;
-        try { result = await timed("aadi_dx", () => postService("/v1/diagnosis/step", { contractVersion: "1", traceId, case: caseData, ...(grounding ? { grounding } : {}), ...(targeted ? { omitTherapy: true } : {}) }, controller.signal)); }
+        try { result = await timed("aadi_dx", () => paidStep("/v1/diagnosis/step", { contractVersion: "1", traceId, case: caseData, ...(grounding ? { grounding } : {}), ...(targeted ? { omitTherapy: true } : {}) }, controller.signal)); }
         catch (error) { if (error instanceof ServiceFailure) return error.code === "RATE_LIMITED" ? rateLimited(error.retryAfter) : error.code === "INPUT" ? failure("INPUT", "Kasus dan referensi melebihi batas layanan.", 413) : error.code === "RESPONSE" ? failure("RESPONSE", "Respons layanan tidak dapat ditampilkan.", 502) : failure("SERVICE", "Layanan analisis menolak permintaan atau belum tersedia.", 502); throw error; }
         if (!validResult(result)) return failure("CONTRACT", "Respons layanan analisis tidak sesuai kontrak. Tidak ada hasil yang digunakan.", 502);
         // A refused or failed step still reports what it cost, and that is charged to the day.
@@ -195,7 +203,7 @@ export function createAadiGateway(options: Options = {}) {
             const bundle = therapyGrounding;
             const base = final;
             final = await timed("aadi_tx", async () => {
-              const value = await postService("/v1/therapy/step", { contractVersion: "1", traceId, case: caseData, diagnosis: target, grounding: bundle }, AbortSignal.any([controller.signal, stage.signal]));
+              const value = await paidStep("/v1/therapy/step", { contractVersion: "1", traceId, case: caseData, diagnosis: target, grounding: bundle }, AbortSignal.any([controller.signal, stage.signal]));
               const stepCost = value && typeof value === "object" && "meta" in value && value.meta && typeof value.meta === "object" && "costUsd" in value.meta ? value.meta.costUsd : null;
               if (typeof stepCost === "number" && Number.isFinite(stepCost) && stepCost > 0) unmergedTherapyUsd = stepCost;
               if (!value || typeof value !== "object" || !("status" in value) || value.status !== "ok") throw new ServiceFailure(value && typeof value === "object" && "error" in value && value.error && typeof value.error === "object" && "code" in value.error && typeof value.error.code === "string" ? value.error.code : "UNAVAILABLE");
@@ -238,7 +246,7 @@ export function createAadiGateway(options: Options = {}) {
         if (!timedOut && !controller.signal.aborted && error instanceof TheOracleGroundingError) return failure(error.code, error.message, error.code === "THEORACLE_UNAVAILABLE" ? 503 : 422);
         return failure(timedOut ? "TIMEOUT" : controller.signal.aborted ? "ABORTED" : "NETWORK", timedOut ? "Analisis melewati batas waktu. Tidak ada hasil yang disimpan." : controller.signal.aborted ? "Analisis dibatalkan." : "Layanan analisis tidak dapat dihubungi atau respons tidak dapat dibaca.", timedOut ? 504 : controller.signal.aborted ? 499 : 502);
       }
-      finally { clearTimeout(timer); request.signal.removeEventListener("abort", cancel); running--; release?.(); await settle?.(spentUsd + unmergedTherapyUsd, completed); }
+      finally { clearTimeout(timer); request.signal.removeEventListener("abort", cancel); running--; release?.(); await settle?.(spentUsd + unmergedTherapyUsd + unansweredUsd, completed); }
     },
   };
 }

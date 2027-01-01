@@ -1,6 +1,6 @@
 # Sentrapedia data
 
-Sentrapedia's local workspace needs no database server to run. Its data comes from four places. Neon Postgres holds two further things when `SENTRAPEDIA_DATABASE_URL` is set: the optional sync of the workspace (`src/lib/sync/`), and the analysis limits of the gated beta (`src/lib/aadi/limits-store.ts`: a count per person per day and the day's spend, no case text). A deployed instance in Clerk mode refuses analyses without that database.
+Sentrapedia's local workspace needs no database server to run. Its data comes from four places. Neon Postgres holds two further things when `SENTRAPEDIA_DATABASE_URL` is set: the optional sync of the workspace (`src/lib/sync/`), and the analysis limits of the gated beta (`src/lib/aadi/limits-store.ts`: a count and the spend per person per day, and the day's spend, no case text). A deployed instance in Clerk mode refuses analyses without that database.
 
 ## Browser storage
 
@@ -104,7 +104,7 @@ Never point `OWNER_URL` or the seed at the production database. `tests/local-dat
 
 ## When analyses answer "Pencatat batas pemakaian belum tersedia"
 
-In Clerk mode every analysis first counts against the daily quota and the shared budget in the account database (`src/lib/aadi/limits.ts`). When that count cannot be made, the analysis is refused with 503 `LIMITS_UNAVAILABLE` and nothing runs. The readiness probe (`GET /api/aadi`) only checks that `SENTRAPEDIA_DATABASE_URL` and `SENTRAPEDIA_USER_DAILY_ANALYSES` are set, not that the database answers, so it can report `ready: true` while every analysis is refused.
+In Clerk mode every analysis first counts against the daily quota, the person's share of the budget and the shared budget in the account database (`src/lib/aadi/limits.ts`). When that count cannot be made, the analysis is refused with 503 `LIMITS_UNAVAILABLE` and nothing runs. The readiness probe (`GET /api/aadi`) only checks that `SENTRAPEDIA_DATABASE_URL` and `SENTRAPEDIA_USER_DAILY_ANALYSES` are set, not that the database answers, so it can report `ready: true` while every analysis is refused.
 
 Each refusal writes one log line `{"event":"aadi.limits","level":"error","stage":"admit","code":"…"}` with no case text. The code says what to fix:
 
@@ -113,6 +113,7 @@ Each refusal writes one log line `{"event":"aadi.limits","level":"error","stage"
 | `NO_STORE` | `SENTRAPEDIA_DATABASE_URL` is not set in the running container. | Set it to the pooled URL of the `sentrapedia_runtime` role and restart. |
 | `NO_PRINCIPAL` | The signed-in session has no usable account id. | Check the Clerk instance and keys; this should not happen with Clerk's own ids. |
 | `42P01` | A table is missing: a migration was not applied to this database. | Apply the missing files of `db/migrations/` in name order as the owner role, never as the runtime role. |
+| `42703` | The `spent_usd` column is missing: `db/migrations/0006_analysis_usage_spend.sql` was not applied. | Apply it as the owner role; the release before it runs on the new column too. |
 | `42501` | The runtime role lacks a grant on a table. | Re-apply the migration that creates the table; its `grant` gives the role access. |
 | `28P01`, `28000` | The runtime role's password or name is wrong. | Correct the URL, or reset the password as the owner. |
 | `ENOTFOUND`, `ECONNREFUSED`, `ETIMEDOUT` | The container cannot reach the database host. | Check the host in the URL and the server's outbound network. |

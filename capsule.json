@@ -52,7 +52,7 @@
   "externalServices": [
     "Gemini API (OpenAI-compatible endpoint); synthetic cases only; gemini-3.1-flash-lite for both stages",
     "Clerk closed-beta identity and email delivery; required in the clerk auth mode, which production uses; SENTRAPEDIA_AUTH_MODE=local on loopback development only may omit it",
-    "Neon Postgres: the analysis limits (daily quota per person, shared daily budget) are counted there, so analyses in the clerk auth mode require SENTRAPEDIA_DATABASE_URL; workspace sync on the same database stays optional; loopback development in the local mode may omit it; connect as the non-owner runtime role, never Neon's owner role, which carries BYPASSRLS"
+    "Neon Postgres: the analysis limits (daily quota and budget share per person, shared daily budget) are counted there, so analyses in the clerk auth mode require SENTRAPEDIA_DATABASE_URL; workspace sync on the same database stays optional; loopback development in the local mode may omit it; connect as the non-owner runtime role, never Neon's owner role, which carries BYPASSRLS"
   ],
   "buildOutputs": [
     ".next/standalone",

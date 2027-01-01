@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAnalysisLimits, createMemoryLimitsStore, storeFailureCode, type LimitsStore } from "../src/lib/aadi/limits";
+import { createAnalysisLimits, createMemoryLimitsStore, DEFAULT_USER_BUDGET_PERCENT, parseBudgetPercent, storeFailureCode, type LimitsStore } from "../src/lib/aadi/limits";
 
 // Gated beta (Gaffer, 2026-11-17): a daily quota per person and one shared daily budget that stops new analyses
 // at 100% and raises an alert at 80%. The memory store used here follows the same rules as the SQL store
@@ -9,7 +9,7 @@ const DAY1 = "2026-11-17T03:00:00Z";
 const setup = (overrides: Partial<Parameters<typeof createAnalysisLimits>[0]> = {}) => {
   const events: Record<string, unknown>[] = [];
   const store = createMemoryLimitsStore();
-  const limits = createAnalysisLimits({ store, quota: "2", dailyBudgetUsd: 1, holdUsd: 0.2, now: at(DAY1), log: entry => events.push(entry), ...overrides });
+  const limits = createAnalysisLimits({ store, quota: "2", userBudgetPercent: "100", dailyBudgetUsd: 1, holdUsd: 0.2, now: at(DAY1), log: entry => events.push(entry), ...overrides });
   return { limits, store, events };
 };
 const admitted = async (limits: ReturnType<typeof createAnalysisLimits>, principal = "user_a") => {
@@ -57,6 +57,62 @@ describe("per-person daily quota", () => {
   });
 });
 
+describe("each person's share of the shared budget", () => {
+  const share = { quota: "100", dailyBudgetUsd: 1, holdUsd: 0.1, userBudgetPercent: "20" };
+
+  it("counts unfinished analyses against the share, and leaves the rest for the others", async () => {
+    const { limits } = setup(share);
+    for (let n = 0; n < 2; n++) await (await admitted(limits, "user_a")).settle(0.1, false);
+    expect(await limits.admit("user_a")).toMatchObject({ ok: false, code: "QUOTA_EXCEEDED", status: 429 });
+    for (const other of ["user_b", "user_c", "user_d"]) await (await admitted(limits, other)).settle(0.1, true);
+    expect((await limits.admit("user_b")).ok).toBe(true);
+  });
+
+  it("counts finished analyses against the share too", async () => {
+    const { limits } = setup(share);
+    await (await admitted(limits)).settle(0.15, true);
+    expect(await limits.admit("user_a")).toMatchObject({ ok: false, code: "QUOTA_EXCEEDED" });
+  });
+
+  it("does not refuse anyone for a failed analysis that cost nothing", async () => {
+    const { limits } = setup(share);
+    for (let n = 0; n < 30; n++) await (await admitted(limits)).settle(0, false);
+    expect((await limits.admit("user_a")).ok).toBe(true);
+  });
+
+  it("starts the share again on the next UTC day", async () => {
+    let clock = DAY1;
+    const { limits } = setup({ ...share, now: () => new Date(clock) });
+    await (await admitted(limits)).settle(0.2, true);
+    expect((await limits.admit("user_a")).ok).toBe(false);
+    clock = "2026-11-18T00:00:01Z";
+    expect((await limits.admit("user_a")).ok).toBe(true);
+  });
+
+  it("uses the default share when the setting is unset or empty, and refuses a setting it cannot read", async () => {
+    expect(parseBudgetPercent(undefined)).toBe(DEFAULT_USER_BUDGET_PERCENT);
+    expect(parseBudgetPercent(" ")).toBe(DEFAULT_USER_BUDGET_PERCENT);
+    expect([parseBudgetPercent("1"), parseBudgetPercent(" 35 "), parseBudgetPercent("100")]).toEqual([1, 35, 100]);
+    for (const value of ["0", "101", "-5", "2.5", "20%", "abc"]) {
+      expect(parseBudgetPercent(value)).toBeNull();
+      expect(await setup({ ...share, userBudgetPercent: value }).limits.admit("user_a")).toMatchObject({ ok: false, code: "QUOTA_NOT_SET", status: 503 });
+    }
+  });
+
+  it("always leaves room for one analysis, however small the percentage", async () => {
+    const { limits } = setup({ ...share, userBudgetPercent: "1" });
+    await (await admitted(limits)).settle(0.01, true);
+    expect((await limits.admit("user_a")).ok).toBe(false);
+  });
+
+  it("shows the quota as used up once the share is", async () => {
+    const { limits } = setup({ ...share, quota: "9" });
+    await (await admitted(limits)).settle(0.2, false);
+    expect(await limits.usage("user_a")).toEqual({ used: 9, quota: 9 });
+    expect(await limits.usage("user_b")).toEqual({ used: 0, quota: 9 });
+  });
+});
+
 describe("configuration that would switch the guard off refuses instead", () => {
   it.each([undefined, "", "0", "-3", "2.5", "abc", "100000"])("refuses when the quota setting is %j", async quota => {
     const { limits } = setup({ quota });
@@ -70,7 +126,7 @@ describe("configuration that would switch the guard off refuses instead", () => 
   });
 
   it("refuses when the store fails, and never runs the analysis unguarded", async () => {
-    const broken: LimitsStore = { admit: async () => { throw new Error("connection refused"); }, settle: async () => ({ alert: false, spentUsd: 0 }), used: async () => 0 };
+    const broken: LimitsStore = { admit: async () => { throw new Error("connection refused"); }, settle: async () => ({ alert: false, spentUsd: 0 }), used: async () => ({ analyses: 0, spentUsd: 0 }) };
     const { limits, events } = setup({ store: broken });
     expect(await limits.admit("user_a")).toMatchObject({ ok: false, code: "LIMITS_UNAVAILABLE", status: 503 });
     expect(events).toEqual([{ event: "aadi.limits", level: "error", stage: "admit", code: "UNKNOWN" }]);
@@ -152,7 +208,7 @@ describe("shared daily budget", () => {
   it("resets the budget and the alert on the next UTC day", async () => {
     const store = createMemoryLimitsStore();
     const events: Record<string, unknown>[] = [];
-    const make = (iso: string) => createAnalysisLimits({ store, quota: "100", dailyBudgetUsd: 0.5, holdUsd: 0.2, now: at(iso), log: entry => events.push(entry) });
+    const make = (iso: string) => createAnalysisLimits({ store, quota: "100", userBudgetPercent: "100", dailyBudgetUsd: 0.5, holdUsd: 0.2, now: at(iso), log: entry => events.push(entry) });
     await (await admitted(make("2026-11-17T10:00:00Z"))).settle(0.5, true);
     expect((await make("2026-11-17T11:00:00Z").admit("user_b")).ok).toBe(false);
     await (await admitted(make("2026-11-18T00:10:00Z"), "user_b")).settle(0.45, true);
@@ -162,14 +218,14 @@ describe("shared daily budget", () => {
   it("charges the day the analysis was admitted on, also when it settles after midnight", async () => {
     const store = createMemoryLimitsStore();
     let clock = "2026-11-17T23:59:58Z";
-    const limits = createAnalysisLimits({ store, quota: "100", dailyBudgetUsd: 0.5, holdUsd: 0.2, now: () => new Date(clock), log: () => undefined });
+    const limits = createAnalysisLimits({ store, quota: "100", userBudgetPercent: "100", dailyBudgetUsd: 0.5, holdUsd: 0.2, now: () => new Date(clock), log: () => undefined });
     const admission = await admitted(limits);
     clock = "2026-11-18T00:00:03Z";
     await admission.settle(0.3, true);
     // Yesterday carries the 0.3 and no hold is left behind on either day.
-    expect(await store.admit("user_b", "2026-11-17", 100, 0.2, 0.5)).toBe("admitted");
-    expect(await store.admit("user_c", "2026-11-17", 100, 0.2, 0.5)).toBe("budget");
-    expect(await store.admit("user_b", "2026-11-18", 100, 0.5, 0.5)).toBe("admitted");
+    expect(await store.admit("user_b", "2026-11-17", 100, 5, 0.2, 0.5)).toBe("admitted");
+    expect(await store.admit("user_c", "2026-11-17", 100, 5, 0.2, 0.5)).toBe("budget");
+    expect(await store.admit("user_b", "2026-11-18", 100, 5, 0.5, 0.5)).toBe("admitted");
   });
 });
 
