@@ -127,8 +127,8 @@
     },
     {
       "kind": "service",
-      "name": "Neon Postgres analysis limits and workspace sync; production required for analyses (daily quota per person, shared daily budget), workspace sync optional, explicit loopback development mode only may omit; the role in it must be the non-owner runtime role because Neon's owner role carries BYPASSRLS",
-      "locator": "SENTRAPEDIA_DATABASE_URL and SENTRAPEDIA_USER_DAILY_ANALYSES, and DATABASE_URL_UNPOOLED for migrations only",
+      "name": "Neon Postgres analysis limits and workspace sync; production required for analyses (daily quota and budget share per person, shared daily budget), workspace sync optional, explicit loopback development mode only may omit; the role in it must be the non-owner runtime role because Neon's owner role carries BYPASSRLS",
+      "locator": "SENTRAPEDIA_DATABASE_URL and SENTRAPEDIA_USER_DAILY_ANALYSES, optionally SENTRAPEDIA_USER_BUDGET_PERCENT, and DATABASE_URL_UNPOOLED for migrations only",
       "required": true
     }
   ],

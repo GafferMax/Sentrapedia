@@ -16,7 +16,7 @@ const database = { SENTRAPEDIA_DATABASE_URL: "postgres://sentrapedia_runtime@db.
 // The guards read the settings when they are built, so each case loads the module fresh under its own settings.
 async function guards(env: Record<string, string>) {
   vi.resetModules();
-  for (const name of ["SENTRAPEDIA_AUTH_MODE", "SENTRAPEDIA_PUBLIC_ORIGIN", "SENTRAPEDIA_HOST", "SENTRAPEDIA_DATABASE_URL", "SENTRAPEDIA_USER_DAILY_ANALYSES", "SENTRAPEDIA_SYNC_MODE", "AADI_MAX_CONCURRENT", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY"]) vi.stubEnv(name, undefined);
+  for (const name of ["SENTRAPEDIA_AUTH_MODE", "SENTRAPEDIA_PUBLIC_ORIGIN", "SENTRAPEDIA_HOST", "SENTRAPEDIA_DATABASE_URL", "SENTRAPEDIA_USER_DAILY_ANALYSES", "SENTRAPEDIA_USER_BUDGET_PERCENT", "SENTRAPEDIA_SYNC_MODE", "AADI_MAX_CONCURRENT", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY"]) vi.stubEnv(name, undefined);
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   delete (globalThis as { sentrapediaAnalysisQueue?: unknown }).sentrapediaAnalysisQueue;
   return import("../src/lib/aadi/server-guards");
@@ -40,10 +40,16 @@ describe("analysis limits from the server's settings", () => {
     const { analysisLimits } = await guards({ ...clerk, ...database, SENTRAPEDIA_USER_DAILY_ANALYSES: "20" });
     expect((await analysisLimits(true)?.admit("user_a"))?.ok).toBe(true);
     expect((await analysisLimits(false)?.admit("user_a"))?.ok).toBe(true);
-    expect(admits.map(([principal, , quota, holdUsd, budgetUsd]) => ({ principal, quota, holdUsd, budgetUsd }))).toEqual([
-      { principal: "user_a", quota: 20, holdUsd: 2 * aadiStepBudgetUsd, budgetUsd: aadiDailyBudgetUsd },
-      { principal: "user_a", quota: 20, holdUsd: aadiStepBudgetUsd, budgetUsd: aadiDailyBudgetUsd },
+    expect(admits.map(([principal, , quota, personUsd, holdUsd, budgetUsd]) => ({ principal, quota, personUsd, holdUsd, budgetUsd }))).toEqual([
+      { principal: "user_a", quota: 20, personUsd: aadiDailyBudgetUsd * 0.2, holdUsd: 2 * aadiStepBudgetUsd, budgetUsd: aadiDailyBudgetUsd },
+      { principal: "user_a", quota: 20, personUsd: aadiDailyBudgetUsd * 0.2, holdUsd: aadiStepBudgetUsd, budgetUsd: aadiDailyBudgetUsd },
     ]);
+  });
+
+  it("takes each person's share of the budget from its own setting", async () => {
+    const { analysisLimits } = await guards({ ...clerk, ...database, SENTRAPEDIA_USER_DAILY_ANALYSES: "20", SENTRAPEDIA_USER_BUDGET_PERCENT: "50" });
+    await analysisLimits(true)?.admit("user_a");
+    expect(admits[0][3]).toBe(aadiDailyBudgetUsd / 2);
   });
 
   it("keeps the limits on when workspace sync is switched off", async () => {

@@ -99,8 +99,22 @@ describe("targeted therapy pipeline", () => {
     const { gateway } = gatewayWith(fetchFn, { limits });
     expect((await gateway.step(input(), "user_a")).status).toBe(200);
     // 0.02 is on the day: 0.48 more still fits a 0.50 budget, and then nothing does.
-    expect(await store.admit("user_x", "2026-11-17", 5, 0.48, 0.5)).toBe("admitted");
-    expect(await store.admit("user_y", "2026-11-17", 5, 0.01, 0.5)).toBe("budget");
+    expect(await store.admit("user_x", "2026-11-17", 5, 5, 0.48, 0.5)).toBe("admitted");
+    expect(await store.admit("user_y", "2026-11-17", 5, 5, 0.01, 0.5)).toBe("budget");
+  });
+  it("books the cap of a therapy step it stopped waiting for", async () => {
+    // The stage limit ends the wait; the engine then stops without ever reporting a cost.
+    const store = createMemoryLimitsStore();
+    const limits = createAnalysisLimits({ store, quota: "5", dailyBudgetUsd: 0.5, holdUsd: 0.2, now: () => new Date("2026-11-17T03:00:00Z"), log: () => undefined });
+    const { fetchFn } = service();
+    const slow: typeof fetch = (url, init) => new URL(String(url)).pathname === "/v1/therapy/step"
+      ? new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })) : fetchFn(url, init);
+    const { gateway } = gatewayWith(slow, { limits, timeoutMs: 1100 });
+    const response = await gateway.step(input(), "user_a");
+    expect(response.status).toBe(200);
+    expect((await response.json()).result.therapy).toBeUndefined();
+    // 0.01 for the diagnosis plus the 0.10 step cap; the analysis was answered, so the place is used.
+    expect(await store.used("user_a", "2026-11-17")).toEqual({ analyses: 1, spentUsd: 0.11 });
   });
   it("falls back to the current path when AADI lacks the capability, and still gates its therapy", async () => {
     const { fetchFn, posts } = service({ capabilities: [THEORACLE_GROUNDING_CAPABILITY], withTherapy: true });

@@ -14,6 +14,7 @@ export const analysisQueue: AnalysisQueue = shared.sentrapediaAnalysisQueue ??= 
 // SENTRAPEDIA_USER_DAILY_ANALYSES is the daily quota per person. It has no default on purpose: the number is
 // Gaffer's to set (quota = daily budget / (average cost per analysis x daily active users)), and while it is
 // unset a deployed instance refuses analyses rather than run them uncounted (limits.ts).
+// SENTRAPEDIA_USER_BUDGET_PERCENT is the most of the shared daily budget one person may use (limits.ts has the default).
 //
 // The local auth mode is the single-user workspace on loopback (auth/config.ts): it has no accounts to count and
 // no shared budget to protect beyond the engine's own, so it runs without these limits. Every deployed instance
@@ -23,6 +24,7 @@ export function analysisLimits(targeted: boolean): AnalysisLimits | undefined {
   return createAnalysisLimits({
     store: process.env.SENTRAPEDIA_DATABASE_URL ? createPostgresLimitsStore() : undefined,
     quota: process.env.SENTRAPEDIA_USER_DAILY_ANALYSES,
+    userBudgetPercent: process.env.SENTRAPEDIA_USER_BUDGET_PERCENT,
     dailyBudgetUsd: aadiDailyBudgetUsd,
     holdUsd: (targeted ? 2 : 1) * aadiStepBudgetUsd,
   });

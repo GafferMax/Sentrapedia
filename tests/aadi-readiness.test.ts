@@ -42,9 +42,10 @@ describe("AADI deployment readiness", () => {
     expect(state.warm).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["catalogue", "quota", "database", "identity", "engine"])("refuses readiness without %s", async missing => {
+  it.each(["catalogue", "quota", "share", "database", "identity", "engine"])("refuses readiness without %s", async missing => {
     if (missing === "catalogue") state.installed = false;
     if (missing === "quota") vi.stubEnv("SENTRAPEDIA_USER_DAILY_ANALYSES", "0");
+    if (missing === "share") vi.stubEnv("SENTRAPEDIA_USER_BUDGET_PERCENT", "0");
     if (missing === "database") vi.stubEnv("SENTRAPEDIA_DATABASE_URL", "");
     if (missing === "identity") state.authMode = "unavailable";
     if (missing === "engine") state.health.mockImplementation(async () => Response.json({ configured: true, reachable: true, modelReady: false, groundingReady: true }));

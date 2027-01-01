@@ -5,7 +5,7 @@ import { getAuthConfig, getBetaAccess } from "../../../lib/auth/server";
 import { accessFailure } from "../../../lib/auth/access";
 import { syncPrincipal } from "../../../lib/sync/principal";
 import { analysisLimits, analysisQueue } from "../../../lib/aadi/server-guards";
-import { parseDailyQuota } from "../../../lib/aadi/limits";
+import { parseBudgetPercent, parseDailyQuota } from "../../../lib/aadi/limits";
 import { loadCatalogue } from "../../../lib/theoracle-catalogue";
 import { stageStreamType, streamAnalysis } from "../../../lib/aadi/stage-stream";
 
@@ -33,7 +33,8 @@ export async function GET() {
   const authMode = getAuthConfig().mode;
   const quotaConfigured = authMode === "local" || (authMode === "clerk"
     && !!process.env.SENTRAPEDIA_DATABASE_URL?.trim()
-    && parseDailyQuota(process.env.SENTRAPEDIA_USER_DAILY_ANALYSES) !== null);
+    && parseDailyQuota(process.env.SENTRAPEDIA_USER_DAILY_ANALYSES) !== null
+    && parseBudgetPercent(process.env.SENTRAPEDIA_USER_BUDGET_PERCENT) !== null);
   const ready = health.configured === true && health.reachable === true && health.modelReady === true
     && health.groundingReady === true && oracleReady && quotaConfigured && loadCatalogue().installed;
   return Response.json({ ...health, ready }, { headers: { "Cache-Control": "no-store" } });
